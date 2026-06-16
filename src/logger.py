@@ -17,6 +17,12 @@ _stderr_format = (
 
 logger.remove()
 
+# Rotation: roll the file when it reaches 10 MB. The {time:YYYY-MM-DD}
+# template in the filename gives one file per calendar day, so the
+# result is "at most 10 MB per file, one file per day, max 3 days kept".
+LOG_ROTATION = "10 MB"
+LOG_RETENTION = "3 days"
+
 _handler_ids = {
     "stderr": logger.add(
         sys.stderr,
@@ -25,8 +31,8 @@ _handler_ids = {
     ),
     "file": logger.add(
         LOG_DIR / "codebuddy2api_{time:YYYY-MM-DD}.log",
-        rotation="00:00",
-        retention="30 days",
+        rotation=LOG_ROTATION,
+        retention=LOG_RETENTION,
         compression="gz",
         level="DEBUG",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
@@ -34,8 +40,8 @@ _handler_ids = {
     ),
     "request_response": logger.add(
         LOG_DIR / "request_response_{time:YYYY-MM-DD}.log",
-        rotation="00:00",
-        retention="30 days",
+        rotation=LOG_ROTATION,
+        retention=LOG_RETENTION,
         compression="gz",
         level="DEBUG",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {message}",
