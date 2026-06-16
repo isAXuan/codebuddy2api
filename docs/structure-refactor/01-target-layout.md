@@ -34,7 +34,7 @@ codebuddy2api/
 │   │   │   ├── api_client.py    # 现 src/codebuddy_api_client.py
 │   │   │   ├── auth.py          # 现 src/codebuddy_auth_router.py 中的 OAuth2 业务逻辑
 │   │   │   ├── token_manager.py # 现 src/codebuddy_token_manager.py
-│   │   │   └── sse.py           # 现 src/sse_utils.py 中 CodeBuddy SSE 解析部分
+│   │   │   └── sse.py           # 现 src/sse_utils.py 中 CodeBuddy 私有 SSE 解析部分
 │   │   └── anthropic.py         # 新增：Anthropic 协议（纯模型，不调用 API）
 │   │
 │   ├── services/                # 业务用例（组合 domain + providers）
@@ -42,9 +42,13 @@ codebuddy2api/
 │   │   ├── chat_service.py      # 新增：合并 stream_handler + request_processor
 │   │   ├── sse_stream.py        # 现 src/stream_handler.py（合并后只剩纯流处理）
 │   │   ├── request_prep.py      # 现 src/request_processor.py（合并后只剩纯请求预处理）
-│   │   ├── protocol_converters.py  # 现 src/anthropic_adapter.py（纯函数，跨 provider 协议转换）
-│   │   ├── auth_flow.py         # 新增：codebuddy_auth_router 的业务逻辑
-│   │   └── stats.py             # 现 src/usage_stats_manager.py
+│   │   ├── protocol_converters.py  # 现 src/anthropic_adapter.py（纯函数，跨 provider 协议转换；keyword_replacer 主功能并入）
+│   │   ├── auth_flow.py         # 新增：codebuddy_auth_router 的业务逻辑（**单例**）
+│   │   ├── stats.py             # 现 src/usage_stats_manager.py
+│   │   └── prompts/             # 现 src/prompts/（位置随 chat_service 移动——见 [04-migration-plan.md 步 6](04-migration-plan.md)）
+│   │       ├── __init__.py
+│   │       ├── simplified_claude_system_prompt.txt
+│   │       └── simplified_claude_system_prompt_v2.txt
 │   │
 │   ├── api/                     # HTTP 边界（FastAPI 路由 + 依赖）
 │   │   ├── __init__.py
@@ -52,11 +56,11 @@ codebuddy2api/
 │   │   ├── responses.py         # 新增：_error_response 等统一响应工厂
 │   │   └── routers/
 │   │       ├── __init__.py
-│   │       ├── openai.py        # 现 src/codebuddy_router.py
+│   │       ├── codebuddy_openai.py  # 现 src/codebuddy_router.py（不叫 openai.py——见 §4.5）
 │   │       ├── anthropic.py     # 现 src/anthropic_router.py
 │   │       ├── oauth.py         # 现 src/codebuddy_auth_router.py（仅保留 @router 端点）
 │   │       ├── settings.py      # 现 src/settings_router.py
-│   │       └── frontend.py      # 现 src/frontend_router.py
+│   │       └── frontend.py      # 现 src/frontend_router.py（**路径解析需调整**——见 [04-migration-plan.md 步 4b](04-migration-plan.md)）
 │   │
 │   └── main.py                  # 新增：create_app() 工厂（从 web.py 抽出）
 │
@@ -72,7 +76,25 @@ codebuddy2api/
     └── structure-refactor/      # 本目录：结构 / 命名 / 分层
 ```
 
-## 2. 4 层的依赖方向（强制约束）
+## 2. 为什么是 4 层（而不是别的）
+
+在拍板"4 层"前考虑了 3 个常见替代方案：
+
+| 方案 | 评估 | 结论 |
+|---|---|---|
+| **平铺 + `__init__.py` re-export** | 保持现状结构；通过 `src/__init__.py` 显式控制对外 API | **拒绝**——只解决了"导入路径长"，没解决"找功能要跨 6–8 个文件"的核心问题 |
+| **Hexagonal / Ports-and-adapters**（核心 + ports + adapters） | 强隔离、易测试 | **拒绝**——只有一个上游（CodeBuddy），"ports" 层会几乎为空；为单一厂商引入双层抽象是过度设计 |
+| **Django-style feature folders**（`features/chat/`, `features/oauth/`） | 按业务切，垂直完整 | **拒绝**——项目已经按"协议"切（OpenAI / Anthropic 路由是协议维度），不是按业务切；强行 feature 切分会让 OpenAI 和 Anthropic 协议模型分裂到两个文件夹 |
+| **3 层（api / 业务 / provider，不拆 domain 和 core）** | 更少层级 | **拒绝**——`models.py` 和 `schemas.py` 都是 Pydantic 模型，**和**横切配置 / 日志**性质不同**；混在一个 `core/` 会让 `core/` 变成垃圾抽屉 |
+| **4 层（api / services / providers / domain）+ core** | 按"职责而非类型"切；每个文件只做一件事；测试边界自然 | **采用**——见下文 |
+
+**判断标准**：选 4 层的核心理由是**找功能**和**改一处不会牵动一片**。具体来说：
+
+- 加一个新协议（如 Gemini）= 新建 `providers/gemini/` + 在 `services/protocol_converters.py` 加转换 + 在 `api/routers/` 加端点，**3 个明确位置**
+- 改 OpenAI 请求模型 = 改 `domain/openai.py`，**1 个文件**，不会触发 `sse_utils.py` 或 `codebuddy_*` 的连锁
+- 测试 = 单元测 `providers/codebuddy/*`、集成测 `api/routers/*`，互不污染
+
+## 3. 4 层的依赖方向（强制约束）
 
 ```
 api  →  services  →  providers
@@ -91,14 +113,22 @@ api  →  services  →  providers
 
 > 检查方法：迁移完成后，对每个 `providers/` 下的文件 `grep` import，应该**看不到** `from src.api` 或 `from src.services`。
 
-## 3. 各层内容与边界
+> 工具支持：见 [§7.5](#75-依赖方向检查脚本) 的 grep 脚本。
 
-### 3.1 `core/` — 框架无关的基础设施
+## 4. 各层内容与边界
+
+### 4.1 `core/` — 框架无关的基础设施
 
 - `logging.py`：loguru 配置，定义 `logger` 名字、格式、handler
 - `http_client.py`：httpx 池、生命周期、超时配置
 - `errors.py`（新增）：定义 `APIError`、`UpstreamError`、`AuthError` 等统一异常 + `to_http_exception()` 转换器
-- `config.py`（可选迁移）：配置加载 / 持久化
+- `config.py`（**强制迁入**，非可选）：见 [04-migration-plan.md 步 1.5](04-migration-plan.md)。`config.py` 当前在根目录且 `from src.logger import logger`——必须随 step 2 一起迁移，否则 step 2 会断
+
+**IO 边界规则**：
+
+- `core/` 负责**路径解析**（`logs/`、`config/config.json`、`.codebuddy_creds/` 的绝对路径 / Path 对象）—— 不做实际文件读写
+- **实际文件 IO** 分布在 `providers/codebuddy/token_manager.py`（读 `.codebuddy_creds/*.json`）和 `core/logging.py`（写 `logs/*.log`）
+- 规则：`providers/` 可以读 `.codebuddy_creds/`（这是它的工作）；`core/` 不知道 `.codebuddy_creds/` 里有什么（它只告诉别人"路径在哪"）
 
 边界：这一层是 Python 工具箱，理论上可以单独抽出来给别的项目用。
 
@@ -122,32 +152,46 @@ api  →  services  →  providers
 
 边界：这一层**不**做业务编排，**不**知道路由存在，**不**抛出 HTTPException（抛 `core/errors.py` 里的领域异常）。
 
-### 3.4 `services/` — 业务用例
+### 4.4 `services/` — 业务用例
 
 每个文件对应一个用例（use case）：
 
-- `chat_service.py`：聊天请求的完整编排——验证 → 拿凭证 → 生成 header → 调 upstream → 聚合流 → 统计
-- `sse_stream.py`：SSE 连接管理（重试）+ 流式响应聚合
+- `chat_service.py`：聊天请求的完整编排——验证 → 拿凭证 → 生成 header → 调 upstream → 聚合流 → 统计。**注意**：本身是无状态编排器，每次请求通过 `Depends(get_chat_service)` 注入；持有 per-request 状态的对象（`StreamResponseAggregator`）在方法内部 `__init__`，不放在 `__init__` 里（详见 [03-key-splits.md §3](03-key-splits.md)）
+- `sse_stream.py`：SSE 连接管理（重试，模块级单例）+ 流式响应聚合（per-request 实例）
 - `request_prep.py`：请求体解析 / 验证 / 转换为 provider payload
 - `protocol_converters.py`：跨 provider 的纯函数协议转换（OpenAI ↔ Anthropic）
-- `auth_flow.py`：OAuth2 流程的端到端业务（start / poll / callback）
+- `auth_flow.py`：OAuth2 流程的端到端业务（start / poll / callback）。`AuthFlowService` **必须单例**（持有 `_last_auth_state` 状态），通过 `app.state.auth_flow` + `get_auth_flow(request)` 注入
 - `stats.py`：使用统计
+- `keyword_replacer.py`（决策见下）
+
+#### `keyword_replacer.py` 的归属决策
+
+经评审，`keyword_replacer.py`（66 行）的真实性质是**纯字符串函数**——无 IO、无 DI、无业务编排。它不属于"业务用例"层。
+
+**决策**：
+
+- 主功能（`replace_competitor_names`）→ 移入 `services/protocol_converters.py`（与"响应文本后处理"语义相近）
+- 请求形态相关的辅助函数（`apply_keyword_replacement_to_system_message`）→ 移入 `services/chat_service.py` 作为私有方法（与"系统消息预处理"绑死）
+
+理由：作为独立文件太小（< 30 行），不值得占一个文件；放在 `protocol_converters.py` 让"响应后处理"成为一个内聚模块。
 
 边界：这一层**不**知道 FastAPI 存在（不直接返回 Response，由 api 层包装），**不**做协议转换之外的 HTTP。
 
-### 3.5 `api/` — HTTP 边界
+### 4.5 `api/` — HTTP 边界
 
 唯一可以 `import fastapi` 的层：
 
-- `deps.py`：FastAPI `Depends` 工厂（`authenticate`、`get_token_manager`、`get_api_client`、`get_stats`）
+- `deps.py`：FastAPI `Depends` 工厂（`authenticate`、`get_token_manager`、`get_api_client`、`get_stats`、`get_chat_service`、`get_auth_flow`）
 - `responses.py`：统一响应工厂（`_error_response` 等）
-- `routers/openai.py`：`/v1/chat/completions`、`/v1/models`、`/v1/credentials`
+- `routers/codebuddy_openai.py`：`/v1/chat/completions`、`/v1/models`、`/v1/credentials`（**不**叫 `openai.py`，避免与 `domain/openai.py` 撞名且误导——route 实际是 CodeBuddy 上游、OpenAI 形态；详见 [02-renames.md §1](02-renames.md)）
 - `routers/anthropic.py`：`/v1/messages`
 - `routers/oauth.py`：`/auth/start`、`/auth/poll`
 - `routers/settings.py`：`/api/settings`、`/api/stats`
 - `routers/frontend.py`：挂载 `admin.html`
 
-边界：路由只做三件事——**解析参数、调 service、返回响应**。所有超过 10 行的逻辑都属于 service。
+**例外**：`routers/frontend.py` 不会被"路由 < 10 行"的规则约束——它的全部职责就是"返回 1 个静态文件 + 兜底 redirect"，42 行是合理体积。`01-target-layout.md` §4.5 的"路由应 < 10 行"规则只适用于**业务端点**（chat / messages / settings 等），不适用于**纯静态文件挂载**。
+
+边界：业务路由只做三件事——**解析参数、调 service、返回响应**。所有超过 10 行的逻辑都属于 service。
 
 ## 4. `main.py` 与 `web.py` 的关系
 
@@ -171,7 +215,8 @@ api  →  services  →  providers
 | `src/codebuddy_api_client.py` | `src/providers/codebuddy/api_client.py` | 是 |
 | `src/codebuddy_token_manager.py` | `src/providers/codebuddy/token_manager.py` | 是 |
 | `src/codebuddy_auth_router.py` | `src/services/auth_flow.py` + `src/api/routers/oauth.py` | 是（拆分） |
-| `src/codebuddy_router.py` | `src/api/routers/openai.py` | 是 |
+| `src/codebuddy_router.py` | `src/api/routers/codebuddy_openai.py` | 是（**改名**——避免与 `domain/openai.py` 撞名 + 揭示上游是 CodeBuddy） |
+
 | `src/anthropic_adapter.py` | `src/services/protocol_converters.py` + `src/domain/anthropic.py` | 是（拆分） |
 | `src/anthropic_router.py` | `src/api/routers/anthropic.py` | 是 |
 | `src/stream_handler.py` | `src/services/sse_stream.py`（部分并入 chat_service） | 减少（合并） |
@@ -181,13 +226,13 @@ api  →  services  →  providers
 | `src/usage_stats_manager.py` | `src/services/stats.py` | 是 |
 | `src/auth.py` + `src/dependencies.py` | `src/api/deps.py` | 是（合并） |
 | `src/sse_utils.py` | `src/providers/codebuddy/sse.py` + `src/services/openai_compat.py` | 是（拆分） |
-| `src/keyword_replacer.py` | `src/services/keyword_replacer.py`（或并入 `protocol_converters.py`） | 待定 |
+| `src/keyword_replacer.py` | 并入 `src/services/protocol_converters.py`（主功能）+ `src/services/chat_service.py`（系统消息相关部分） | 是（合并） |
 | `src/__init__.py`（空） | `src/core/`, `src/domain/`, `src/providers/`, `src/services/`, `src/api/` 各放空 `__init__.py` | 净增 |
 | — | `src/main.py`（新增 `create_app`） | 新增 ~30 行 |
 | — | `src/core/errors.py`（新增领域异常） | 新增 ~50 行 |
 | — | `src/domain/anthropic.py`（从 adapter 抽 Pydantic 模型） | 新增 ~80 行 |
 | — | `src/domain/settings.py`（Pydantic 化配置） | 新增 ~60 行 |
 | `web.py`（118 行） | `web.py`（5 行）+ `src/main.py`（~30 行） | 净减 |
-| `config.py`（184 行） | `config.py`（不变）或 `src/core/config.py` | 不变 |
+| `config.py`（184 行） | `src/core/config.py`（**强制**——见 [05-out-of-scope.md §2 修订](05-out-of-scope.md)） | 路径调整 |
 
 行数总量基本守恒（净增 100–200 行用于新结构的样板和新增的领域异常 / 协议模型），可读性显著提升。
