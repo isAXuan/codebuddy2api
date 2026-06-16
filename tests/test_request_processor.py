@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.models import ChatCompletionRequest, ChatMessage
-from src.request_processor import RequestProcessor
+from src.request_processor import RequestProcessor, _load_simplified_claude_system_prompt
 
 
 class TestRequestProcessorParse:
@@ -67,3 +67,15 @@ class TestRequestProcessorPrepare:
         req = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], user="test_user")
         result = RequestProcessor.prepare_payload(req)
         assert "user" not in result
+
+    def test_billing_header_system_prompt_replaced_with_simplified_prompt(self):
+        req = ChatCompletionRequest(messages=[
+            ChatMessage(
+                role="system",
+                content="x-anthropic-billing-header: token-budget\nOriginal Claude system prompt",
+            ),
+            ChatMessage(role="user", content="hi"),
+        ])
+        result = RequestProcessor.prepare_payload(req)
+        assert result["messages"][0]["content"] == _load_simplified_claude_system_prompt()
+        assert "Original Claude system prompt" not in result["messages"][0]["content"]

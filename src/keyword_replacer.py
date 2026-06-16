@@ -22,8 +22,6 @@ def apply_keyword_replacement(text: str) -> str:
     replacements = {
         "Claude Code": "CodeBuddy Code",
         "Anthropic's official CLI for Claude": "Tencent's official CLI for CodeBuddy",
-        "Claude": "CodeBuddy",
-        "Anthropic": "Tencent",
         "https://github.com/anthropics/claude-code/issues": "https://cnb.cool/codebuddy/codebuddy-code/-/issues"
     }
 

@@ -1,4 +1,5 @@
-import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import HTTPException
@@ -8,24 +9,37 @@ from .keyword_replacer import apply_keyword_replacement_to_system_message
 from .logger import logger
 from .models import ChatCompletionRequest
 
-_BILLING_HEADER_RE = re.compile(
-    r"^x-anthropic-billing-header:\s*[^\n]*\n",
-    re.IGNORECASE,
+_BILLING_HEADER_PREFIX = "x-anthropic-billing-header"
+_SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH = Path(__file__).with_name(
+    "simplified_claude_system_prompt.txt"
 )
 
 
-def _strip_billing_header(content: Any) -> Any:
+@lru_cache(maxsize=1)
+def _load_simplified_claude_system_prompt() -> str:
+    return _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def _replace_billing_header_system_prompt(content: Any) -> Any:
     if not isinstance(content, str):
         return content
-    stripped = _BILLING_HEADER_RE.sub("", content)
-    if stripped != content:
-        logger.debug("Stripped x-anthropic-billing-header prefix from system message")
-    return stripped
+    if content.lstrip().lower().startswith(_BILLING_HEADER_PREFIX):
+        logger.debug(
+            "Replacing x-anthropic-billing-header system message with {}; original_length={}",
+            _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH.name,
+            len(content),
+        )
+        return _load_simplified_claude_system_prompt()
+    if content.lstrip().startswith("You are a Claude agent, built on Anthropic's Claude Agent SDK."):
+        return _load_simplified_claude_system_prompt()
+    return content
 
 
 class RequestProcessor:
     @staticmethod
-    def parse_and_validate_request(request_body: Dict[str, Any]) -> ChatCompletionRequest:
+    def parse_and_validate_request(
+        request_body: Dict[str, Any],
+    ) -> ChatCompletionRequest:
         try:
             return ChatCompletionRequest(**request_body)
         except Exception as e:
@@ -43,23 +57,33 @@ class RequestProcessor:
 
         for msg in payload.get("messages", []):
             if msg.get("role") == "system":
-                msg["content"] = _strip_billing_header(msg.get("content"))
-                msg["content"] = apply_keyword_replacement_to_system_message(msg.get("content"))
+                msg["content"] = _replace_billing_header_system_prompt(
+                    msg.get("content")
+                )
+                msg["content"] = apply_keyword_replacement_to_system_message(
+                    msg.get("content")
+                )
 
         return payload
 
 
 class CredentialManager:
     @staticmethod
-    async def get_valid_credential(token_manager: CodeBuddyTokenManager) -> Dict[str, Any]:
+    async def get_valid_credential(
+        token_manager: CodeBuddyTokenManager,
+    ) -> Dict[str, Any]:
         try:
             credential = await token_manager.get_next_credential()
             if not credential:
-                raise HTTPException(status_code=401, detail="No available CodeBuddy credentials")
+                raise HTTPException(
+                    status_code=401, detail="No available CodeBuddy credentials"
+                )
 
             bearer_token = credential.get("bearer_token")
             if not bearer_token:
-                raise HTTPException(status_code=401, detail="Invalid CodeBuddy credential")
+                raise HTTPException(
+                    status_code=401, detail="Invalid CodeBuddy credential"
+                )
 
             return credential
         except HTTPException:
