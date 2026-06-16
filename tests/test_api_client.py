@@ -1,4 +1,4 @@
-from src.codebuddy_api_client import CodeBuddyAPIClient
+from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 
 
 class TestConvertOpenaiToCodebuddyMessages:

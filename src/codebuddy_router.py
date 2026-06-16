@@ -10,8 +10,6 @@ from fastapi.responses import JSONResponse
 from src.core.config import get_available_models as _get_available_models
 
 from .auth import authenticate
-from .codebuddy_api_client import CodeBuddyAPIClient
-from .codebuddy_token_manager import CodeBuddyTokenManager
 from .core.logging import log_request, log_response, logger
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
 from .domain.openai import (
@@ -20,6 +18,8 @@ from .domain.openai import (
     OpenAIError,
     OpenAIErrorResponse,
 )
+from .providers.codebuddy.api_client import CodeBuddyAPIClient
+from .providers.codebuddy.token_manager import CodeBuddyTokenManager
 from .request_processor import CredentialManager, RequestProcessor
 from .stream_handler import CodeBuddyStreamService
 from .usage_stats_manager import UsageStatsManager

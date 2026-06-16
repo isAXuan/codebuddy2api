@@ -4,10 +4,10 @@ from typing import Any, Dict
 
 from fastapi import HTTPException
 
-from .codebuddy_token_manager import CodeBuddyTokenManager
 from .core.logging import logger
 from .domain.openai import ChatCompletionRequest
 from .keyword_replacer import apply_keyword_replacement_to_system_message
+from .providers.codebuddy.token_manager import CodeBuddyTokenManager
 
 _BILLING_HEADER_PREFIX = "x-anthropic-billing-header"
 _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH = (

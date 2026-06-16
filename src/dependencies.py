@@ -1,7 +1,7 @@
 from fastapi import Request
 
-from .codebuddy_api_client import CodeBuddyAPIClient
-from .codebuddy_token_manager import CodeBuddyTokenManager
+from .providers.codebuddy.api_client import CodeBuddyAPIClient
+from .providers.codebuddy.token_manager import CodeBuddyTokenManager
 from .usage_stats_manager import UsageStatsManager
 
 

@@ -9,9 +9,8 @@ import time
 from typing import Any, Dict, List, Optional
 
 from src.core.config import get_codebuddy_creds_dir, get_rotation_count
-
-from .core.logging import logger
-from .usage_stats_manager import UsageStatsManager
+from src.core.logging import logger
+from src.usage_stats_manager import UsageStatsManager
 
 
 class CodeBuddyTokenManager:
@@ -21,7 +20,13 @@ class CodeBuddyTokenManager:
         if creds_dir is None:
             creds_dir = get_codebuddy_creds_dir()
 
-        self.creds_dir = os.path.join(os.path.dirname(__file__), '..', creds_dir)
+        # Resolve creds_dir against the repository root.
+        # __file__ now lives at src/providers/codebuddy/token_manager.py,
+        # so the repo root is three parents up (..).
+        # The path is intentionally relative to the source tree (not CWD)
+        # so the service behaves the same regardless of where it's launched.
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+        self.creds_dir = os.path.join(repo_root, creds_dir)
         self.state_file = os.path.join(self.creds_dir, 'manager_state.json')
         self.credentials: List[Dict[str, Any]] = []
         self.current_index = 0
