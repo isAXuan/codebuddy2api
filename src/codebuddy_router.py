@@ -103,15 +103,7 @@ async def list_credentials(_token: str = Depends(authenticate)):
         credentials_info = codebuddy_token_manager.get_credentials_info()
         safe_credentials = []
 
-        credentials = codebuddy_token_manager.get_all_credentials()
-
         for info in credentials_info:
-            idx = info['index']
-            bearer_token = (
-                credentials[idx].get("bearer_token", "")
-                if idx < len(credentials) else ""
-            )
-
             if info['time_remaining'] is not None and info['time_remaining'] > 0:
                 days, remainder = divmod(info['time_remaining'], 86400)
                 hours, remainder = divmod(remainder, 3600)
@@ -127,15 +119,10 @@ async def list_credentials(_token: str = Depends(authenticate)):
                     "Expired" if info['time_remaining'] is not None else "Unknown"
                 )
 
-            token_preview = (
-                f"{bearer_token[:10]}...{bearer_token[-4:]}"
-                if len(bearer_token) > 14 else "Invalid Token"
-            )
             safe_credentials.append({
                 **info,
                 "time_remaining_str": time_remaining_str,
-                "has_token": bool(bearer_token),
-                "token_preview": token_preview,
+                "has_token": info.get('has_token', False),
             })
 
         return {"credentials": safe_credentials}

@@ -9,6 +9,7 @@ import secrets
 import time
 import uuid
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Body
@@ -17,6 +18,11 @@ from fastapi.responses import JSONResponse
 from config import get_codebuddy_api_endpoint, get_server_password
 
 logger = logging.getLogger(__name__)
+
+
+def _get_host() -> str:
+    endpoint = get_codebuddy_api_endpoint()
+    return urlparse(endpoint).hostname or endpoint
 
 CODEBUDDY_BASE_URL = get_codebuddy_api_endpoint()
 CODEBUDDY_AUTH_TOKEN_ENDPOINT = f'{CODEBUDDY_BASE_URL}/v2/plugin/auth/token'
@@ -29,8 +35,9 @@ router = APIRouter()
 def get_jwt_secret():
     password = get_server_password()
     if not password:
-        return "fallback-secret-for-development-only"
+        raise RuntimeError("CODEBUDDY_PASSWORD is not configured; cannot generate JWT secret")
     return hashlib.sha256(password.encode()).hexdigest()
+
 
 JWT_SECRET = get_jwt_secret()
 ALGORITHM = "HS256"
@@ -43,17 +50,17 @@ def generate_auth_state() -> str:
     return f"{random_part}_{timestamp}"
 
 def get_auth_start_headers() -> Dict[str, str]:
-    """生成启动认证(/state)所需的请求头"""
     request_id = str(uuid.uuid4()).replace('-', '')
+    host = _get_host()
     return {
-        'Host': 'www.codebuddy.cn',
+        'Host': host,
         'Accept': 'application/json, text/plain, */*',
         'Content-Type': 'application/json',
         'Cache-Control': 'no-cache',
         'Pragma': 'no-cache',
         'Connection': 'close',
         'X-Requested-With': 'XMLHttpRequest',
-        'X-Domain': 'www.codebuddy.cn',
+        'X-Domain': host,
         'X-No-Authorization': 'true',
         'X-No-User-Id': 'true',
         'X-No-Enterprise-Id': 'true',
@@ -64,11 +71,11 @@ def get_auth_start_headers() -> Dict[str, str]:
     }
 
 def get_auth_poll_headers() -> Dict[str, str]:
-    """生成轮询认证(/token)所需的请求头"""
     request_id = str(uuid.uuid4()).replace('-', '')
     span_id = secrets.token_hex(8)
+    host = _get_host()
     return {
-        'Host': 'www.codebuddy.cn',
+        'Host': host,
         'Accept': 'application/json, text/plain, */*',
         'Cache-Control': 'no-cache',
         'Pragma': 'no-cache',
@@ -84,7 +91,7 @@ def get_auth_poll_headers() -> Dict[str, str]:
         'X-No-User-Id': 'true',
         'X-No-Enterprise-Id': 'true',
         'X-No-Department-Info': 'true',
-        'X-Domain': 'www.codebuddy.cn',
+        'X-Domain': host,
         'User-Agent': 'CLI/1.0.8 CodeBuddy/1.0.8',
         'X-Product': 'SaaS',
     }
