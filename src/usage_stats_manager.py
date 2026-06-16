@@ -4,6 +4,7 @@ Usage Statistics Manager - Tracks usage stats for models and credentials.
 import threading
 from collections import defaultdict
 
+
 class UsageStatsManager:
     _instance = None
     # Use RLock (Re-entrant Lock) to prevent deadlocks when one locked function calls another.

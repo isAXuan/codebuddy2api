@@ -1,9 +1,9 @@
+import asyncio
 import json
+import logging
 import time
 import uuid
-import asyncio
-import logging
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
 import httpx
 from fastapi import HTTPException
@@ -12,10 +12,10 @@ from fastapi.responses import StreamingResponse
 from .http_client import get_http_client
 from .sse_utils import (
     SSE_HEADERS,
+    OpenAICompatibilityConverter,
     format_sse_error,
     parse_sse_line,
     validate_and_fix_tool_call_args,
-    OpenAICompatibilityConverter,
 )
 
 logger = logging.getLogger(__name__)

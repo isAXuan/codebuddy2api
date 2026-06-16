@@ -37,7 +37,10 @@ def apply_keyword_replacement(text: str) -> str:
 
     # 记录替换日志（仅在调试模式下）
     if text != original_text:
-        logger.debug(f"[KEYWORD_REPLACE] Applied keyword replacements, original length: {len(original_text)}, new length: {len(text)}")
+        logger.debug(
+            f"[KEYWORD_REPLACE] Applied keyword replacements,"
+            f" original length: {len(original_text)}, new length: {len(text)}"
+        )
 
     return text
 

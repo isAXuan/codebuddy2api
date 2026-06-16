@@ -8,10 +8,10 @@ Priority order:
 3. Environment variables (for deployment, e.g., Docker)
 4. Hard-coded defaults
 """
-import os
 import json
 import logging
-from typing import Dict, Any, Optional
+import os
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,10 @@ _DEFAULT_CONFIG = {
     "CODEBUDDY_API_ENDPOINT": "https://www.codebuddy.cn",
     "CODEBUDDY_CREDS_DIR": ".codebuddy_creds",
     "CODEBUDDY_LOG_LEVEL": "INFO",
-    "CODEBUDDY_MODELS": "claude-4.0,claude-3.7,gpt-5,gpt-5-mini,gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat",
+    "CODEBUDDY_MODELS": (
+        "claude-4.0,claude-3.7,gpt-5,gpt-5-mini,"
+        "gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat"
+    ),
     "CODEBUDDY_ROTATION_COUNT": 1,
     "CODEBUDDY_SSL_VERIFY": "false"
 }
@@ -39,9 +42,9 @@ def load_config():
     This should be called once at application startup.
     """
     global _config_cache
-    
+
     config = _DEFAULT_CONFIG.copy()
-    
+
     try:
         from dotenv import load_dotenv
         load_dotenv()
@@ -53,7 +56,7 @@ def load_config():
         env_value = os.getenv(key)
         if env_value is not None:
             config[key] = env_value
-            
+
     if os.path.exists(_CONFIG_JSON_PATH):
         try:
             with open(_CONFIG_JSON_PATH, 'r', encoding='utf-8') as f:
@@ -151,7 +154,7 @@ def update_settings(new_settings: Dict[str, Any]):
             except (ValueError, TypeError):
                 logger.warning(f"Could not cast new value for '{key}' to {original_type}. Using as string.")
                 _update_config_value(key, value)
-    
+
     save_config_to_json()
 
 # --- Initial Load ---

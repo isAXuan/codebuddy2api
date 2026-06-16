@@ -1,7 +1,7 @@
 import json
 import time
 import uuid
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",

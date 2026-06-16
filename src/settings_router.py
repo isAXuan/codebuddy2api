@@ -1,14 +1,15 @@
 """
 Settings Router - For loading and saving .env configurations
 """
-import os
 import logging
-from fastapi import APIRouter, HTTPException, Depends
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from typing import Dict, Any
+
+from config import get_active_config, update_settings
 
 from .auth import authenticate
-from config import get_active_config, update_settings
 from .usage_stats_manager import usage_stats_manager
 
 logger = logging.getLogger(__name__)

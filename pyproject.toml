@@ -32,3 +32,17 @@ url  = "https://mirrors.aliyun.com/pypi/simple/"
 [[tool.uv.index]]
 name = "tencent"
 url  = "https://mirrors.cloud.tencent.com/pypi/simple/"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+disable_error_code = ["no-any-return", "assignment", "attr-defined", "return-value"]

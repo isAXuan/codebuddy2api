@@ -8,14 +8,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from config import get_log_level, get_server_host, get_server_port
+from src.codebuddy_auth_router import router as codebuddy_auth_router
+
 # Import the routers
 from src.codebuddy_router import router as codebuddy_router
-from src.http_client import lifecycle_manager
-from src.codebuddy_auth_router import router as codebuddy_auth_router
-from src.settings_router import router as settings_router
 from src.frontend_router import router as frontend_router
-
-from config import get_server_host, get_server_port, get_log_level
+from src.http_client import lifecycle_manager
+from src.settings_router import router as settings_router
 
 # 配置日志
 logging.basicConfig(
@@ -113,10 +113,10 @@ async def root():
 if __name__ == "__main__":
     from hypercorn.asyncio import serve
     from hypercorn.config import Config
-    
+
     port = get_server_port()
     host = get_server_host()
-    
+
     logger.info("=" * 60)
     logger.info("Starting CodeBuddy2API")
     logger.info("=" * 60)

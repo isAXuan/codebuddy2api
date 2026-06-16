@@ -1,18 +1,19 @@
 """
 CodeBuddy API Router - OpenAI-compatible proxy endpoints
 """
-import time
 import logging
-from typing import Optional, Dict, Any, List
+import time
+from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Request, Header
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from .auth import authenticate
 from .codebuddy_api_client import codebuddy_api_client
 from .codebuddy_token_manager import codebuddy_token_manager
-from .usage_stats_manager import usage_stats_manager
+from .request_processor import CredentialManager, RequestProcessor
 from .stream_handler import CodeBuddyStreamService
-from .request_processor import RequestProcessor, CredentialManager
+from .usage_stats_manager import usage_stats_manager
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -41,13 +42,13 @@ async def chat_completions(
         except Exception as e:
             logger.error(f"解析请求体失败: {e}")
             raise HTTPException(status_code=400, detail=f"Invalid JSON request body: {str(e)}")
-        
+
         # 验证请求参数
         RequestProcessor.validate_request(request_body)
-        
+
         # 获取有效凭证
         credential = CredentialManager.get_valid_credential()
-        
+
         # 生成请求头
         headers = codebuddy_api_client.generate_codebuddy_headers(
             bearer_token=credential.get('bearer_token'),
@@ -57,20 +58,20 @@ async def chat_completions(
             conversation_message_id=x_conversation_message_id,
             request_id=x_request_id
         )
-        
+
         # 预处理请求
         payload = RequestProcessor.prepare_payload(request_body)
         usage_stats_manager.record_model_usage(payload.get("model", "unknown"))
-        
+
         # 使用服务类处理请求
         service = CodeBuddyStreamService()
         client_wants_stream = request_body.get("stream", False)
-        
+
         if client_wants_stream:
             return await service.handle_stream_response(payload, headers)
         else:
             return await service.handle_non_stream_response(payload, headers)
-                
+
     except HTTPException:
         raise
     except Exception as e:
@@ -90,7 +91,7 @@ async def list_v1_models(_token: str = Depends(authenticate)):
                 "owned_by": "codebuddy"
             } for model in get_available_models_list()]
         }
-        
+
     except Exception as e:
         logger.error(f"获取V1模型列表错误: {e}")
         raise HTTPException(status_code=500, detail="获取模型列表失败")
@@ -101,30 +102,44 @@ async def list_credentials(_token: str = Depends(authenticate)):
     try:
         credentials_info = codebuddy_token_manager.get_credentials_info()
         safe_credentials = []
-        
+
         credentials = codebuddy_token_manager.get_all_credentials()
-        
+
         for info in credentials_info:
-            bearer_token = credentials[info['index']].get("bearer_token", "") if info['index'] < len(credentials) else ""
-            
-            # 格式化时间显示
+            idx = info['index']
+            bearer_token = (
+                credentials[idx].get("bearer_token", "")
+                if idx < len(credentials) else ""
+            )
+
             if info['time_remaining'] is not None and info['time_remaining'] > 0:
                 days, remainder = divmod(info['time_remaining'], 86400)
                 hours, remainder = divmod(remainder, 3600)
                 minutes = remainder // 60
-                time_remaining_str = f"{days}d {hours}h" if days > 0 else f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m"
+                if days > 0:
+                    time_remaining_str = f"{days}d {hours}h"
+                elif hours > 0:
+                    time_remaining_str = f"{hours}h {minutes}m"
+                else:
+                    time_remaining_str = f"{minutes}m"
             else:
-                time_remaining_str = "Expired" if info['time_remaining'] is not None else "Unknown"
-            
+                time_remaining_str = (
+                    "Expired" if info['time_remaining'] is not None else "Unknown"
+                )
+
+            token_preview = (
+                f"{bearer_token[:10]}...{bearer_token[-4:]}"
+                if len(bearer_token) > 14 else "Invalid Token"
+            )
             safe_credentials.append({
-                **info,  # 展开所有原始信息
+                **info,
                 "time_remaining_str": time_remaining_str,
                 "has_token": bool(bearer_token),
-                "token_preview": f"{bearer_token[:10]}...{bearer_token[-4:]}" if len(bearer_token) > 14 else "Invalid Token"
+                "token_preview": token_preview,
             })
-        
+
         return {"credentials": safe_credentials}
-        
+
     except Exception as e:
         logger.error(f"获取凭证列表失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -148,7 +163,7 @@ async def add_credential(
         )
         if not success:
             raise HTTPException(status_code=500, detail="Failed to save credential file")
-        
+
         return {"message": "Credential added successfully"}
 
     except Exception as e:
@@ -170,7 +185,7 @@ async def select_credential(
 
         if not codebuddy_token_manager.set_manual_credential(index):
             raise HTTPException(status_code=400, detail="Invalid credential index")
-        
+
         return {"message": f"Credential #{index + 1} selected successfully"}
 
     except Exception as e:

@@ -1,8 +1,9 @@
 """
 Data models for CodeBuddy2API
 """
-from typing import List, Optional, Dict, Any, Union
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel
 
 
 class Message(BaseModel):
