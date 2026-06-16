@@ -9,7 +9,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Import the routers
-from src.codebuddy_router import router as codebuddy_router, lifecycle_manager
+from src.codebuddy_router import router as codebuddy_router
+from src.http_client import lifecycle_manager
 from src.codebuddy_auth_router import router as codebuddy_auth_router
 from src.settings_router import router as settings_router
 from src.frontend_router import router as frontend_router

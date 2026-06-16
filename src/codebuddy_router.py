@@ -6,8 +6,7 @@ import json
 import time
 import uuid
 import logging
-import asyncio
-from typing import Optional, Dict, Any, List, AsyncGenerator
+from typing import Optional, Dict, Any, List
 
 import httpx
 from fastapi import APIRouter, HTTPException, Depends, Request, Header
@@ -18,97 +17,18 @@ from .codebuddy_api_client import codebuddy_api_client
 from .codebuddy_token_manager import codebuddy_token_manager
 from .usage_stats_manager import usage_stats_manager
 from .keyword_replacer import apply_keyword_replacement_to_system_message
+from .http_client import get_http_client
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# --- 延迟加载配置常量 - 避免循环导入 ---
-_codebuddy_api_url: Optional[str] = None
-_available_models: Optional[List[str]] = None
-
 def get_codebuddy_api_url() -> str:
-    """延迟加载 CodeBuddy API URL"""
-    global _codebuddy_api_url
-    if _codebuddy_api_url is None:
-        from config import get_codebuddy_api_endpoint
-        _codebuddy_api_url = f"{get_codebuddy_api_endpoint()}/v2/chat/completions"
-    return _codebuddy_api_url
+    from config import get_codebuddy_api_endpoint
+    return f"{get_codebuddy_api_endpoint()}/v2/chat/completions"
 
 def get_available_models_list() -> List[str]:
-    """延迟加载可用模型列表"""
-    global _available_models
-    if _available_models is None:
-        from config import get_available_models
-        _available_models = get_available_models()
-    return _available_models
-
-# --- 配置管理 ---
-class SecurityConfig:
-    """安全配置管理器"""
-    
-    @staticmethod
-    def get_ssl_verify() -> bool:
-        """获取SSL验证设置 - 默认关闭，可通过环境变量启用"""
-        import os
-        # 默认关闭SSL验证，只有明确设置为true时才启用
-        ssl_verify_env = os.getenv("CODEBUDDY_SSL_VERIFY", "false").lower()
-        ssl_verify = ssl_verify_env == "true"
-        
-        if not ssl_verify:
-            logger.warning("⚠️  SSL验证已禁用 - 仅在开发环境使用！生产环境请设置 CODEBUDDY_SSL_VERIFY=true")
-        
-        return ssl_verify
-
-# --- HTTP 客户端配置 ---
-HTTP_CLIENT_CONFIG = {
-    "verify": SecurityConfig.get_ssl_verify(),
-    "timeout": httpx.Timeout(300.0, connect=30.0, read=300.0),
-    "limits": httpx.Limits(max_keepalive_connections=20, max_connections=100)
-}
-
-# --- 异步安全的 HTTP 客户端池 ---
-_http_client_pool: Optional[httpx.AsyncClient] = None
-_client_lock = asyncio.Lock()
-
-async def get_http_client() -> httpx.AsyncClient:
-    """获取全局 HTTP 客户端池 - 异步安全"""
-    global _http_client_pool
-    if _http_client_pool is None:
-        async with _client_lock:
-            # 双重检查锁定模式 - 异步版本
-            if _http_client_pool is None:
-                _http_client_pool = httpx.AsyncClient(**HTTP_CLIENT_CONFIG)
-    return _http_client_pool
-
-async def close_http_client():
-    """关闭全局 HTTP 客户端池 - 异步安全"""
-    global _http_client_pool
-    async with _client_lock:
-        if _http_client_pool is not None:
-            await _http_client_pool.aclose()
-            _http_client_pool = None
-
-# --- 应用生命周期管理 ---
-class AppLifecycleManager:
-    """应用生命周期管理器 - 处理资源清理"""
-    
-    @staticmethod
-    async def startup():
-        """应用启动时的初始化"""
-        logger.info("CodeBuddy Router 启动中...")
-        # 预热连接池
-        await get_http_client()
-        logger.info("HTTP 连接池已初始化")
-    
-    @staticmethod
-    async def shutdown():
-        """应用关闭时的清理"""
-        logger.info("CodeBuddy Router 关闭中...")
-        await close_http_client()
-        logger.info("资源清理完成")
-
-# 导出生命周期管理器供主应用使用
-lifecycle_manager = AppLifecycleManager()
+    from config import get_available_models
+    return get_available_models()
 
 # --- 标准响应头 ---
 SSE_HEADERS = {
