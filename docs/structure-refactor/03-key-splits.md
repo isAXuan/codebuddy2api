@@ -2,41 +2,71 @@
 
 本节列出对现状有实质影响的 4 个拆分/合并决策。每个决策都给出"为什么"、"怎么拆"、"验证方法"。
 
-## 1. 拆分 `sse_utils.py`（107 行 → 2 个文件）
+## 1. `sse_utils.py` **不**拆分（决策修订）
 
-### 1.1 现状
+### 1.1 原方案
 
-`sse_utils.py` 做了两件不相关的事：
+原路线图提议把 `src/sse_utils.py`（107 行）拆为：
 
-- **CodeBuddy SSE 协议解析**：`parse_sse_line`、`format_sse_error`、`SSE_HEADERS`（用于解析 CodeBuddy 上游返回的私有 SSE 格式）
-- **OpenAI 兼容性转换**：`OpenAICompatibilityConverter`、`validate_and_fix_tool_call_args`（把 CodeBuddy 输出翻译成 OpenAI 兼容格式）
+- `src/providers/codebuddy/sse.py`（CodeBuddy SSE 解析）
+- `src/services/openai_compat.py`（OpenAI 兼容性转换）
 
-前者是 provider-specific，后者是 protocol-level——两个不同的关注点混在一个文件里。
+### 1.2 评审发现：原方案是错的
 
-### 1.2 拆分方案
+仔细读 `sse_utils.py` 后发现：
+
+| 函数 / 类 | 实际性质 | 谁在用 |
+|---|---|---|
+| `parse_sse_line` | **通用 SSE wire format**（任何 SSE 流都适用） | `stream_handler.py`、`anthropic_router.py` |
+| `format_sse_error` | **通用 SSE 错误格式** | `stream_handler.py` |
+| `SSE_HEADERS` | **通用 SSE 响应 header** | `stream_handler.py`、`anthropic_router.py` |
+| `OpenAICompatibilityConverter.convert_sse_chunk_to_openai_format` | **CodeBuddy 专有的输出格式转换** | 仅 `stream_handler.py:224` |
+| `validate_and_fix_tool_call_args` | **CodeBuddy 上游数据的修补** | 仅 `stream_handler.py` |
+
+3 个通用函数 + 2 个 CodeBuddy 专有函数混在一个文件。
+
+### 1.3 为什么不拆
+
+如果按原方案拆：
+
+- `parse_sse_line` / `SSE_HEADERS` 必须在 `providers/codebuddy/` 下（因为"sse.py 在 codebuddy/ 下"）
+- 但 `anthropic_router.py` 也用 `SSE_HEADERS` ——这意味着 `api/routers/anthropic.py` 依赖 `providers/codebuddy/sse.py`
+- **这是层违规**：`api` 不应依赖某个具体 provider
+
+反过来：
+
+- `OpenAICompatibilityConverter` 实际只在 `stream_handler.py`（即将迁到 `services/sse_stream.py`）里用——它是 "CodeBuddy → OpenAI" 的私有转换
+- 放在 `services/openai_compat.py` 会暗示这是"通用 OpenAI 转换器"，但其实只针对 CodeBuddy 输出格式
+
+### 1.4 决策修订
+
+**保持 `sse_utils.py` 整体**，迁入 `src/services/sse_stream.py`：
 
 ```
-src/providers/codebuddy/sse.py     # 22 行
-  - parse_sse_data_line
-  - format_sse_error_chunk
+src/services/sse_stream.py    # 107 行（保持不变）
+  # 通用 SSE 部分
   - SSE_HEADERS
+  - parse_sse_data_line         # 原 parse_sse_line（顺便重命名）
+  - format_sse_error_chunk      # 原 format_sse_error
 
-src/services/openai_compat.py      # 85 行
-  - OpenAIStreamEncoder            # 原 OpenAICompatibilityConverter
-  - sanitize_tool_call_args        # 原 validate_and_fix_tool_call_args
+  # CodeBuddy → OpenAI 私有转换部分
+  - OpenAIStreamEncoder         # 原 OpenAICompatibilityConverter
+  - sanitize_tool_call_args     # 原 validate_and_fix_tool_call_args
 ```
 
-### 1.3 为什么这样拆
+文件内部用清晰的注释分两段，但**不**做文件级拆分。
 
-- `parse_sse_data_line` 解析的是 CodeBuddy 私有格式，**不**会被 Anthropic 路由用到——放 `providers/codebuddy/`
-- `OpenAIStreamEncoder` 是"把任意上游输出翻译成 OpenAI 流式格式"的通用转换器，未来如果加其他 provider 输出，理论上可以复用——放 `services/`
-
-### 1.4 验证
+### 1.5 验证
 
 ```bash
-grep -rn "from src.sse_utils" src/ tests/  # 应返回 0 行
-grep -rn "parse_sse_line\|format_sse_error" src/providers/codebuddy/sse.py  # 应有命中
-grep -rn "OpenAIStreamEncoder\|sanitize_tool_call_args" src/services/openai_compat.py  # 应有命中
+# 没有 codebuddy/sse.py
+! test -f src/providers/codebuddy/sse.py
+
+# 没有 openai_compat.py
+! test -f src/services/openai_compat.py
+
+# sse_utils 内容已迁入 sse_stream.py
+grep -c "parse_sse_data_line\|format_sse_error_chunk\|OpenAIStreamEncoder" src/services/sse_stream.py  # ≥ 3
 ```
 
 ## 2. 拆分 `codebuddy_auth_router.py`（448 行 → 2 个文件）
@@ -55,7 +85,8 @@ grep -rn "OpenAIStreamEncoder\|sanitize_tool_call_args" src/services/openai_comp
 ```
 src/services/auth_flow.py    # 业务，~340 行
   class AuthFlowService:
-      def __init__(self, http_client: httpx.AsyncClient, settings: Settings): ...
+      def __init__(self, http_client: httpx.AsyncClient, settings: Settings):
+          self._last_auth_state: dict | None = None   # per-instance state
       async def start(self) -> AuthStartResult: ...
       async def poll(self, device_code: str) -> AuthPollResult: ...
       async def exchange(self, code: str) -> CredentialData: ...
@@ -71,11 +102,37 @@ src/api/routers/oauth.py     # 路由，~110 行
   async def auth_poll(...): ...
 ```
 
+#### 关键警告：`_last_auth_state` 状态必须单例
+
+`codebuddy_auth_router.py` 现有**模块级全局变量** `_last_auth_state`（L35 声明、L129 和 L153 mutate）。它用于在 `start()` 和 `poll()` 之间传递状态（避免重复 start 已经 in-flight 的流程）。
+
+**错误做法**：`AuthFlowService` 默认实例化（per-request），导致每次 `poll` 都看到 `None`、逻辑退化为"重新 start"。
+
+**正确做法**：
+
+1. `AuthFlowService` 实例**单例**——通过 `app.state.auth_flow` + `get_auth_flow(request)` 注入
+2. `_last_auth_state` 改为 `self._last_auth_state` 实例字段
+3. 在 `web.py` 的 lifespan 中：
+
+   ```python
+   app.state.auth_flow = AuthFlowService(http_client, settings)
+   ```
+
+4. 在 `api/deps.py` 中：
+
+   ```python
+   def get_auth_flow(request: Request) -> AuthFlowService:
+       return request.app.state.auth_flow
+   ```
+
+**对比 `ChatService`**：`ChatService` 是 per-request（无状态），`AuthFlowService` 是单例（有 `_last_auth_state` 状态）——两种模式都正确，看是否持有状态。
+
 ### 2.3 为什么这样拆
 
 - `AuthFlowService` 业务可以单独 unit test（不需要起 FastAPI app）
 - 路由只做"参数 → service → 响应"三件事，单文件 < 120 行
 - `get_auth_flow` 进 `api/deps.py`，与现有 `get_token_manager` / `get_api_client` 一致
+- 单例保证 `_last_auth_state` 状态在 `start()` → `poll()` 多次 HTTP 调用间保持
 
 ### 2.4 验证
 
@@ -86,6 +143,72 @@ grep -rn "httpx\." src/api/routers/oauth.py             # 应返回 0（路由�
 ```
 
 ## 3. 合并 `stream_handler.py` + `request_processor.py` → `chat_service.py`
+
+### 3.0 关键警告：per-request 状态 vs 单例
+
+**在合并前必须先明确以下事实**——评审发现原方案未指明这点：
+
+| 对象 | 状态类型 | 后果 |
+|---|---|---|
+| `SSEConnectionManager` | **无状态**（max_retries / retry_delay 是配置） | **可以模块级单例** |
+| `StreamResponseAggregator` | **6 个 mutable 字段**（`data`、`tool_call_map`、`tool_call_order`、`current_tool_id` 等） | **必须 per-request 实例**——并发请求会互相覆盖 tool_call_index_map |
+| `RequestProcessor` | 全部 `@staticmethod` | 无状态，可直接 hoist |
+| `CredentialManager` | 全部 `@staticmethod`，但调用 `token_manager` 实例方法 | 仍是静态，但持有外部依赖 |
+| `CodeBuddyStreamService` | 持有 `self.connection_manager`（无状态）+ **当前实现是 `__init__` 每次新建**——per-request 模式 | 实质是 per-request |
+
+**核心结论**：`ChatService` **不能**持有 `StreamResponseAggregator`。
+
+错误示例（原方案草图）：
+
+```python
+# 错误：ChatService 单例化，aggregator 跨请求共享
+class ChatService:
+    def __init__(self, sse_stream: SseStream = Depends(get_sse_stream)):
+        self.sse_stream = sse_stream  # 单例 → 跨请求状态污染
+```
+
+正确做法：
+
+```python
+# 正确：ChatService 无状态、per-request 实例化；aggregator 在方法内构造
+class ChatService:
+    """无状态编排器。每次请求通过 Depends 注入。"""
+    def __init__(
+        self,
+        token_manager: CodeBuddyTokenManager,    # 单例（来自 app.state）
+        api_client: CodeBuddyAPIClient,          # 单例
+        stats: UsageStats,                        # 单例
+    ): ...
+
+    async def handle_chat(self, raw_body, ids) -> Response:
+        chat_request = self._parse_request(raw_body)
+        credential = await self._select_credential()
+        headers = self._api_client.build_headers(credential, ids)
+        payload = self._prepare_payload(chat_request)
+        self._stats.record_model_usage(payload["model"])
+        # ↓ 关键：aggregator 在方法内 new，绝不放 __init__
+        aggregator = StreamResponseAggregator()
+        if chat_request.stream:
+            return StreamingResponse(
+                self._stream_with_aggregator(payload, headers, aggregator),
+                ...
+            )
+        return await self._collect_with_aggregator(payload, headers, aggregator)
+```
+
+在 `api/deps.py` 中：
+
+```python
+def get_chat_service(
+    token_manager = Depends(get_token_manager),
+    api_client = Depends(get_api_client),
+    stats = Depends(get_usage_stats),
+) -> ChatService:
+    """ChatService 是无状态的，但每次请求新建一个实例。"""
+    return ChatService(token_manager, api_client, stats)
+```
+
+FastAPI 每次请求重新调用 `get_chat_service`，所以"无状态类 + per-request 注入"是自然组合。`StreamResponseAggregator` 在 `ChatService` 方法内 `__init__`，**绝不**放到 `ChatService.__init__` 里。
 
 ### 3.1 现状
 
@@ -105,42 +228,42 @@ else:
 ```
 
 - `RequestProcessor` 是**纯静态方法类**——本不该作为类存在
-- `CodeBuddyStreamService` 每次 `chat_completions` 都要 `__init__` 一遍
+- `CodeBuddyStreamService` 每次 `chat_completions` 都要 `__init__` 一遍（per-request 模式）
 
 ### 3.2 合并方案
 
 ```
 src/services/chat_service.py    # 业务用例，~250 行
-  class ChatService:
-      def __init__(
-          self,
-          token_manager: CodeBuddyTokenManager,
-          api_client: CodeBuddyAPIClient,
-          stats: UsageStats,
-          sse_stream: SseStream,                # 注入，便于测试
-      ): ...
+  class ChatService:                                 # 无状态、per-request 实例
+      def __init__(self, token_manager, api_client, stats): ...
 
       async def handle_chat(
           self,
           raw_body: dict,
           conversation_ids: ConversationIds,
       ) -> Response:
-          chat_request = self._parse(raw_body)             # 原 RequestProcessor
-          credential = await self._token_manager.get_valid()
+          chat_request = self._parse_request(raw_body)        # 原 RequestProcessor
+          credential = await self._select_credential()
           headers = self._api_client.build_headers(...)
           payload = self._prepare_payload(chat_request)
           self._stats.record_model_usage(payload["model"])
           if chat_request.stream:
-              return await self._sse_stream.stream(payload, headers)
+              return await self._handle_streaming(payload, headers)
           else:
-              return await self._sse_stream.collect(payload, headers)
+              return await self._handle_blocking(payload, headers)
+
+      def _parse_request(self, raw_body): ...                 # 静态等价
+      def _prepare_payload(self, chat_request): ...
+      async def _select_credential(self): ...
+      async def _handle_streaming(self, payload, headers): ...   # 内部 new aggregator
+      async def _handle_blocking(self, payload, headers): ...    # 内部 new aggregator
 ```
 
 ### 3.3 为什么这样合并
 
 - 静态方法类 `RequestProcessor` 是反模式——它应该是一个用例类的方法
-- `CodeBuddyStreamService` 每次新建实例是浪费
-- 合并后，调用方 `routers/openai.py` 变成 5 行：
+- `StreamResponseAggregator` 状态必须 per-request（见 §3.0），不能由 `ChatService` 持有
+- 合并后，调用方 `routers/codebuddy_openai.py` 变成 5 行：
 
 ```python
 @router.post("/v1/chat/completions")
@@ -149,16 +272,17 @@ async def chat_completions(
     chat: ChatService = Depends(get_chat_service),
     _token: str = Depends(authenticate),
 ):
-    return await chat.handle_chat(await request.json(), ...)
+    return await chat.handle_chat(await request.json(), ConversationIds.from_request(request))
 ```
 
 ### 3.4 验证
 
 ```bash
-grep -rn "RequestProcessor" src/ tests/  # 应返回 0
-grep -rn "CodeBuddyStreamService" src/ tests/  # 应返回 0
-grep -c "def " src/services/chat_service.py  # 应 5-10 个方法
+grep -rn "RequestProcessor\|CodeBuddyStreamService" src/ tests/  # 应返回 0
+grep -c "self\._aggregator\|self\._connection_manager" src/services/chat_service.py  # 应为 0（绝不放 __init__）
+grep -c "aggregator = StreamResponseAggregator" src/services/chat_service.py  # ≥ 1（per-request 构造）
 pytest tests/services/test_chat_service.py -v  # 集成测试流式 + 非流式两条路径
+# 重点：并发 2 个流式请求，验证 tool_call_index_map 不互相覆盖
 ```
 
 ## 4. 合并 `auth.py` + `dependencies.py` → `api/deps.py`
