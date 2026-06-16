@@ -77,15 +77,10 @@ async def chat_completions(
         service = CodeBuddyStreamService()
 
         if chat_request.stream:
-            log_response("openai", payload.get("model", "unknown"), True, "stream_started")
             return await service.handle_stream_response(payload, headers)
         else:
             result = await service.handle_non_stream_response(payload, headers)
-            content = ""
-            choices = result.get("choices", [])
-            if choices:
-                content = choices[0].get("message", {}).get("content", "") or ""
-            log_response("openai", payload.get("model", "unknown"), False, "ok", content_preview=content)
+            log_response("openai", payload.get("model", "unknown"), False, "ok", body=result)
             return result
 
     except HTTPException as e:

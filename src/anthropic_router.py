@@ -25,7 +25,7 @@ from .codebuddy_token_manager import CodeBuddyTokenManager
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
 from .http_client import get_http_client
 from .keyword_replacer import apply_keyword_replacement_to_system_message
-from .logger import log_request, log_response, logger
+from .logger import log_request, log_response, log_stream_chunk, logger
 from .request_processor import CredentialManager
 from .sse_utils import SSE_HEADERS, parse_sse_line
 from .stream_handler import StreamResponseAggregator, get_codebuddy_api_url
@@ -218,22 +218,15 @@ async def create_message(
         log_request("anthropic", payload, model, is_stream)
 
         if is_stream:
-            log_response("anthropic", model, True, "stream_started")
             return await _handle_anthropic_stream(payload, headers, anthropic_body.get("model", "unknown"))
         else:
             result = await _handle_anthropic_non_stream(payload, headers)
-            content = ""
-            if isinstance(result.body, bytes):
-                try:
-                    import json as _json
-                    body = _json.loads(result.body)
-                    for block in body.get("content", []):
-                        if block.get("type") == "text":
-                            content = block.get("text", "")
-                            break
-                except Exception:
-                    pass
-            log_response("anthropic", model, False, "ok", content_preview=content)
+            result_body = (
+                result.body.decode("utf-8", errors="replace")
+                if isinstance(result.body, bytes)
+                else str(result.body)
+            )
+            log_response("anthropic", model, False, "ok", body=result_body)
             return result
 
     except HTTPException as e:
@@ -369,6 +362,7 @@ async def _handle_anthropic_stream(
                 return
 
             yield make_message_start(message_id, model)
+            log_stream_chunk("anthropic", make_message_start(message_id, model).rstrip())
 
             buffer = ""
             content_block_index = 0
@@ -408,12 +402,16 @@ async def _handle_anthropic_stream(
                     delta_content = delta.get("content")
                     if delta_content:
                         if not text_block_open:
-                            yield make_content_block_start(content_block_index, "text")
+                            evt = make_content_block_start(content_block_index, "text")
+                            yield evt
+                            log_stream_chunk("anthropic", evt.rstrip())
                             text_block_open = True
 
-                        yield make_content_block_delta(
+                        evt = make_content_block_delta(
                             content_block_index, "text_delta", text=delta_content
                         )
+                        yield evt
+                        log_stream_chunk("anthropic", evt.rstrip())
                         output_tokens += 1
 
                     delta_tool_calls = delta.get("tool_calls", [])
@@ -422,44 +420,58 @@ async def _handle_anthropic_stream(
 
                         if tc_id:
                             if tool_block_open:
-                                yield make_content_block_stop(content_block_index)
+                                evt = make_content_block_stop(content_block_index)
+                                yield evt
+                                log_stream_chunk("anthropic", evt.rstrip())
                                 content_block_index += 1
                                 tool_block_open = False
 
                             if text_block_open:
-                                yield make_content_block_stop(content_block_index)
+                                evt = make_content_block_stop(content_block_index)
+                                yield evt
+                                log_stream_chunk("anthropic", evt.rstrip())
                                 content_block_index += 1
                                 text_block_open = False
 
                             func = tc.get("function", {})
-                            yield make_content_block_start(
+                            evt = make_content_block_start(
                                 content_block_index, "tool_use",
                                 id=tc_id, name=func.get("name", ""),
                             )
+                            yield evt
+                            log_stream_chunk("anthropic", evt.rstrip())
                             tool_block_open = True
                             output_tokens += 1
 
                         func = tc.get("function", {})
                         if func.get("arguments"):
                             if not tool_block_open:
-                                yield make_content_block_start(
+                                evt = make_content_block_start(
                                     content_block_index, "tool_use",
                                     id=f"toolu_{uuid.uuid4().hex[:8]}",
                                     name="",
                                 )
+                                yield evt
+                                log_stream_chunk("anthropic", evt.rstrip())
                                 tool_block_open = True
-                            yield make_content_block_delta(
+                            evt = make_content_block_delta(
                                 content_block_index, "input_json_delta",
                                 partial_json=func["arguments"],
                             )
+                            yield evt
+                            log_stream_chunk("anthropic", evt.rstrip())
 
                     if finish_reason:
                         if text_block_open:
-                            yield make_content_block_stop(content_block_index)
+                            evt = make_content_block_stop(content_block_index)
+                            yield evt
+                            log_stream_chunk("anthropic", evt.rstrip())
                             text_block_open = False
                             content_block_index += 1
                         if tool_block_open:
-                            yield make_content_block_stop(content_block_index)
+                            evt = make_content_block_stop(content_block_index)
+                            yield evt
+                            log_stream_chunk("anthropic", evt.rstrip())
                             tool_block_open = False
                             content_block_index += 1
 
@@ -470,8 +482,12 @@ async def _handle_anthropic_stream(
                             "content_filter": "refusal",
                         }
                         stop_reason = stop_reason_map.get(finish_reason, "end_turn")
-                        yield make_message_delta(stop_reason, output_tokens)
-                        yield make_message_stop()
+                        evt = make_message_delta(stop_reason, output_tokens)
+                        yield evt
+                        log_stream_chunk("anthropic", evt.rstrip())
+                        evt = make_message_stop()
+                        yield evt
+                        log_stream_chunk("anthropic", evt.rstrip())
 
         if text_block_open:
             yield make_content_block_stop(content_block_index)

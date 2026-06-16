@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from typing import Any, Dict
@@ -19,7 +20,7 @@ logger.remove()
 _handler_ids = {
     "stderr": logger.add(
         sys.stderr,
-        level="INFO",
+        level="DEBUG",
         format=_stderr_format,
     ),
     "file": logger.add(
@@ -54,35 +55,17 @@ def apply_log_level(level: str) -> None:
 
 
 def log_request(api_type: str, payload: Dict[str, Any], model: str, stream: bool) -> None:
-    import json
-
-    messages = payload.get("messages", [])
-    msg_summary = []
-    for m in messages:
-        role = m.get("role", "unknown")
-        content = m.get("content", "")
-        if isinstance(content, str):
-            preview = content[:200] + "..." if len(content) > 200 else content
-        elif isinstance(content, list):
-            preview = f"[{len(content)} blocks]"
-        else:
-            preview = str(content)[:200]
-        msg_summary.append({"role": role, "content_preview": preview})
-
     log_data = {
         "type": "REQUEST",
         "api": api_type,
         "model": model,
         "stream": stream,
-        "message_count": len(messages),
-        "messages_preview": msg_summary,
+        "payload": payload,
     }
-    logger.bind(log_type="REQUEST_RESPONSE").info(json.dumps(log_data, ensure_ascii=False))
+    logger.bind(log_type="REQUEST_RESPONSE").debug(json.dumps(log_data, ensure_ascii=False))
 
 
-def log_response(api_type: str, model: str, stream: bool, status: str, content_preview: str = "", **extra: Any) -> None:
-    import json
-
+def log_response(api_type: str, model: str, stream: bool, status: str, body: Any = None, **extra: Any) -> None:
     log_data: Dict[str, Any] = {
         "type": "RESPONSE",
         "api": api_type,
@@ -90,7 +73,11 @@ def log_response(api_type: str, model: str, stream: bool, status: str, content_p
         "stream": stream,
         "status": status,
     }
-    if content_preview:
-        log_data["content_preview"] = content_preview[:500]
+    if body is not None:
+        log_data["body"] = body
     log_data.update(extra)
-    logger.bind(log_type="REQUEST_RESPONSE").info(json.dumps(log_data, ensure_ascii=False))
+    logger.bind(log_type="REQUEST_RESPONSE").debug(json.dumps(log_data, ensure_ascii=False, default=str))
+
+
+def log_stream_chunk(api_type: str, chunk: str) -> None:
+    logger.bind(log_type="REQUEST_RESPONSE").debug(chunk)

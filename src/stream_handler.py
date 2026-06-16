@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from config import get_codebuddy_api_endpoint
 
 from .http_client import get_http_client
-from .logger import logger
+from .logger import log_stream_chunk, logger
 from .models import OpenAIError, OpenAIErrorResponse
 from .sse_utils import (
     SSE_HEADERS,
@@ -215,6 +215,7 @@ class CodeBuddyStreamService:
                             continue
 
                         if "[DONE]" in line:
+                            log_stream_chunk("openai", "data: [DONE]")
                             yield "data: [DONE]\n\n"
                             return
 
@@ -230,6 +231,7 @@ class CodeBuddyStreamService:
                                 converted_chunk["created"] = int(time.time())
 
                             converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
+                            log_stream_chunk("openai", converted_line.rstrip())
                             yield converted_line
 
                 if buffer.strip():
@@ -244,6 +246,7 @@ class CodeBuddyStreamService:
                             converted_chunk["created"] = int(time.time())
 
                         converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
+                        log_stream_chunk("openai", converted_line.rstrip())
                         yield converted_line
 
         async def stream_with_retry():
