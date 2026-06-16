@@ -4,14 +4,13 @@ CodeBuddy Token Manager - 管理CodeBuddy认证token
 import asyncio
 import glob
 import json
-import logging
 import os
 import time
 from typing import Any, Dict, List, Optional
 
 from config import get_codebuddy_creds_dir, get_rotation_count
 
-logger = logging.getLogger(__name__)
+from .logger import logger
 
 
 class CodeBuddyTokenManager:

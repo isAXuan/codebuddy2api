@@ -9,11 +9,10 @@ Priority order:
 4. Hard-coded defaults
 """
 import json
-import logging
 import os
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger(__name__)
+from src.logger import logger
 
 # --- Private State ---
 _config_cache: Dict[str, Any] = {}
@@ -176,3 +175,7 @@ def update_settings(new_settings: Dict[str, Any]):
 
 # --- Initial Load ---
 load_config()
+
+from src.logger import apply_log_level  # noqa: E402
+
+apply_log_level(get_log_level())

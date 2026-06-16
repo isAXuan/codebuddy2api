@@ -2,14 +2,13 @@
 CodeBuddy API Client - 直接调用CodeBuddy API
 """
 import json
-import logging
 import secrets
 import uuid
 from typing import Dict, List, Optional
 
 from config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
 
-logger = logging.getLogger(__name__)
+from .logger import logger
 
 
 class CodeBuddyAPIClient:

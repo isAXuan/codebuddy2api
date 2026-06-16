@@ -14,3 +14,4 @@ build/
 .pytest_cache/
 .vscode/
 entries.jsonl
+logs/

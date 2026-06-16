@@ -4,7 +4,6 @@ Anthropic Messages API Router — /anthropic/v1/messages
 Accepts Anthropic-format requests, proxies to CodeBuddy, returns Anthropic-format responses.
 """
 import json
-import logging
 import uuid
 from typing import Any, Dict, Optional
 
@@ -26,12 +25,11 @@ from .codebuddy_token_manager import CodeBuddyTokenManager
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
 from .http_client import get_http_client
 from .keyword_replacer import apply_keyword_replacement_to_system_message
+from .logger import log_request, log_response, logger
 from .request_processor import CredentialManager
 from .sse_utils import SSE_HEADERS, parse_sse_line
 from .stream_handler import StreamResponseAggregator, get_codebuddy_api_url
 from .usage_stats_manager import UsageStatsManager
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -215,16 +213,35 @@ async def create_message(
         usage_stats.record_model_usage(payload.get("model", "unknown"))
 
         is_stream = anthropic_body.get("stream", False)
+        model = anthropic_body.get("model", "unknown")
+
+        log_request("anthropic", payload, model, is_stream)
 
         if is_stream:
+            log_response("anthropic", model, True, "stream_started")
             return await _handle_anthropic_stream(payload, headers, anthropic_body.get("model", "unknown"))
         else:
-            return await _handle_anthropic_non_stream(payload, headers)
+            result = await _handle_anthropic_non_stream(payload, headers)
+            content = ""
+            if isinstance(result.body, bytes):
+                try:
+                    import json as _json
+                    body = _json.loads(result.body)
+                    for block in body.get("content", []):
+                        if block.get("type") == "text":
+                            content = block.get("text", "")
+                            break
+                except Exception:
+                    pass
+            log_response("anthropic", model, False, "ok", content_preview=content)
+            return result
 
     except HTTPException as e:
+        log_response("anthropic", "unknown", False, "error", error=str(e.detail))
         return _anthropic_error_response(e.status_code, "server_error", str(e.detail))
     except Exception as e:
         logger.error(f"Anthropic messages error: {e}")
+        log_response("anthropic", "unknown", False, "error", error=str(e))
         return _anthropic_error_response(500, "server_error", str(e))
 
 

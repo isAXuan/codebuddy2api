@@ -1,7 +1,6 @@
 """
 CodeBuddy API Router - OpenAI-compatible proxy endpoints
 """
-import logging
 import time
 from typing import List, Optional
 
@@ -14,6 +13,7 @@ from .auth import authenticate
 from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
+from .logger import log_request, log_response, logger
 from .models import (
     ModelInfo,
     ModelListResponse,
@@ -23,8 +23,6 @@ from .models import (
 from .request_processor import CredentialManager, RequestProcessor
 from .stream_handler import CodeBuddyStreamService
 from .usage_stats_manager import UsageStatsManager
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -74,17 +72,28 @@ async def chat_completions(
         payload = RequestProcessor.prepare_payload(chat_request)
         usage_stats.record_model_usage(payload.get("model", "unknown"))
 
+        log_request("openai", payload, payload.get("model", "unknown"), chat_request.stream)
+
         service = CodeBuddyStreamService()
 
         if chat_request.stream:
+            log_response("openai", payload.get("model", "unknown"), True, "stream_started")
             return await service.handle_stream_response(payload, headers)
         else:
-            return await service.handle_non_stream_response(payload, headers)
+            result = await service.handle_non_stream_response(payload, headers)
+            content = ""
+            choices = result.get("choices", [])
+            if choices:
+                content = choices[0].get("message", {}).get("content", "") or ""
+            log_response("openai", payload.get("model", "unknown"), False, "ok", content_preview=content)
+            return result
 
     except HTTPException as e:
+        log_response("openai", "unknown", False, "error", error=str(e.detail))
         return _error_response(e.status_code, str(e.detail), "server_error")
     except Exception as e:
         logger.error(f"Chat completions error: {e}")
+        log_response("openai", "unknown", False, "error", error=str(e))
         return _error_response(500, f"Internal server error: {str(e)}", "server_error")
 
 

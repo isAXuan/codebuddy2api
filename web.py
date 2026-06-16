@@ -2,13 +2,12 @@
 Main Web Service for CodeBuddy2API
 """
 import asyncio
-import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import get_log_level, get_server_host, get_server_port
+from config import get_server_host, get_server_port
 from src.anthropic_router import router as anthropic_router
 from src.codebuddy_api_client import CodeBuddyAPIClient
 from src.codebuddy_auth_router import router as codebuddy_auth_router
@@ -16,14 +15,9 @@ from src.codebuddy_router import router as codebuddy_router
 from src.codebuddy_token_manager import CodeBuddyTokenManager
 from src.frontend_router import router as frontend_router
 from src.http_client import lifecycle_manager
+from src.logger import logger
 from src.settings_router import router as settings_router
 from src.usage_stats_manager import UsageStatsManager
-
-logging.basicConfig(
-    level=getattr(logging, get_log_level().upper()),
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager

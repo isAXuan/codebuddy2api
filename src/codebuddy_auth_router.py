@@ -4,7 +4,6 @@ CodeBuddy Authentication Router - OAuth2 PKCE flow
 import base64
 import hashlib
 import json
-import logging
 import secrets
 import time
 import uuid
@@ -17,7 +16,7 @@ from fastapi.responses import JSONResponse
 
 from config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
 
-logger = logging.getLogger(__name__)
+from .logger import logger
 
 
 def _get_host() -> str:

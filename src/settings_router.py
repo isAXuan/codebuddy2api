@@ -1,19 +1,18 @@
 """
 Settings Router - For loading and saving .env configurations
 """
-import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from config import get_active_config, update_settings
+from config import get_active_config, get_log_level, update_settings
 
 from .auth import authenticate
 from .dependencies import get_usage_stats
 from .http_client import rebuild_http_client
+from .logger import apply_log_level, logger
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 SETTING_LABELS = {
@@ -33,6 +32,7 @@ SETTING_LABELS = {
 }
 
 _HTTP_CLIENT_REBUILD_KEYS = {"CODEBUDDY_SSL_VERIFY", "CODEBUDDY_REQUEST_TIMEOUT", "CODEBUDDY_CONNECT_TIMEOUT"}
+_LOG_LEVEL_KEYS = {"CODEBUDDY_LOG_LEVEL"}
 
 class Settings(BaseModel):
     settings: Dict[str, Any]
@@ -58,6 +58,9 @@ async def save_settings(new_settings: Settings, _token: str = Depends(authentica
 
         if changed_keys & _HTTP_CLIENT_REBUILD_KEYS:
             await rebuild_http_client()
+
+        if changed_keys & _LOG_LEVEL_KEYS:
+            apply_log_level(get_log_level())
 
         return {"message": "Settings saved and hot-reloaded successfully!"}
     except Exception as e:

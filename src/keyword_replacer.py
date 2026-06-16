@@ -2,9 +2,7 @@
 关键词替换工具模块 - 统一处理关键词替换逻辑
 防止CodeBuddy检测到竞争对手关键词
 """
-import logging
-
-logger = logging.getLogger(__name__)
+from .logger import logger
 
 
 def apply_keyword_replacement(text: str) -> str:

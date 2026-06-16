@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import time
 import uuid
 from typing import Any, Dict, List
@@ -12,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from config import get_codebuddy_api_endpoint
 
 from .http_client import get_http_client
+from .logger import logger
 from .models import OpenAIError, OpenAIErrorResponse
 from .sse_utils import (
     SSE_HEADERS,
@@ -20,8 +20,6 @@ from .sse_utils import (
     parse_sse_line,
     validate_and_fix_tool_call_args,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def get_codebuddy_api_url() -> str:
