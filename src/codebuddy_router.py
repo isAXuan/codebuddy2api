@@ -5,6 +5,7 @@ CodeBuddy API Router - 兼容CodeBuddy官方API格式
 import json
 import time
 import uuid
+import asyncio
 import logging
 from typing import Optional, Dict, Any, List
 
@@ -18,6 +19,13 @@ from .codebuddy_token_manager import codebuddy_token_manager
 from .usage_stats_manager import usage_stats_manager
 from .keyword_replacer import apply_keyword_replacement_to_system_message
 from .http_client import get_http_client
+from .sse_utils import (
+    SSE_HEADERS,
+    format_sse_error,
+    parse_sse_line,
+    validate_and_fix_tool_call_args,
+    OpenAICompatibilityConverter,
+)
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -29,152 +37,6 @@ def get_codebuddy_api_url() -> str:
 def get_available_models_list() -> List[str]:
     from config import get_available_models
     return get_available_models()
-
-# --- 标准响应头 ---
-SSE_HEADERS = {
-    "Cache-Control": "no-cache",
-    "Connection": "keep-alive",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "*"
-}
-
-# --- 辅助函数 ---
-
-def format_sse_error(message: str, error_type: str = "stream_error") -> str:
-    """格式化SSE错误响应"""
-    error_data = {
-        "error": {
-            "message": message,
-            "type": error_type
-        },
-        "id": str(uuid.uuid4()),
-        "created": int(time.time()),
-        "object": "chat.completion.chunk"
-    }
-    return f'data: {json.dumps(error_data, ensure_ascii=False)}\n\n'
-
-class OpenAICompatibilityConverter:
-    """将CodeBuddy格式转换为OpenAI兼容格式"""
-    
-    @staticmethod
-    def convert_tool_call_id(codebuddy_id: str) -> str:
-        """转换工具调用ID格式: tooluse_xxx -> call_xxx"""
-        if codebuddy_id.startswith('tooluse_'):
-            return f"call_{codebuddy_id[8:]}"
-        return codebuddy_id
-    
-    @staticmethod
-    def convert_sse_chunk_to_openai_format(chunk_data: Dict[str, Any], tool_call_index_map: Dict[str, int]) -> Dict[str, Any]:
-        """将CodeBuddy SSE块转换为OpenAI格式"""
-        if not chunk_data.get('choices'):
-            return chunk_data
-        
-        choice = chunk_data['choices'][0]
-        delta = choice.get('delta', {})
-        tool_calls = delta.get('tool_calls', [])
-        
-        if not tool_calls:
-            return chunk_data
-        
-        # 转换工具调用格式
-        converted_tool_calls = []
-        for tc in tool_calls:
-            converted_tc = tc.copy()
-            
-            # 转换ID格式
-            if tc.get('id'):
-                original_id = tc['id']
-                converted_id = OpenAICompatibilityConverter.convert_tool_call_id(original_id)
-                converted_tc['id'] = converted_id
-                
-                # 分配新的index
-                if original_id not in tool_call_index_map:
-                    tool_call_index_map[original_id] = len(tool_call_index_map)
-                
-                converted_tc['index'] = tool_call_index_map[original_id]
-            
-            # 如果没有ID，使用当前最新的index
-            elif tool_call_index_map:
-                # 使用最后一个工具调用的index
-                converted_tc['index'] = max(tool_call_index_map.values())
-            
-            converted_tool_calls.append(converted_tc)
-        
-        # 更新chunk数据
-        converted_chunk = chunk_data.copy()
-        converted_chunk['choices'][0]['delta']['tool_calls'] = converted_tool_calls
-        
-        return converted_chunk
-
-def parse_sse_line(line: str) -> Optional[Dict[str, Any]]:
-    """解析单行SSE数据"""
-    if not line.startswith('data: '):
-        return None
-    
-    data = line[6:].strip()
-    if not data or data == '[DONE]':
-        return None
-    
-    try:
-        return json.loads(data)
-    except json.JSONDecodeError:
-        return None
-
-def validate_and_fix_tool_call_args(args: str) -> str:
-    """增强版的工具调用参数验证和修复 - 专门处理多工具调用问题"""
-    if not args:
-        return '{}'
-    
-    args = args.strip()
-    
-    # 检查是否是多个JSON对象连接的情况 - 这是多工具调用的主要问题
-    if args.count('}{') > 0:
-        # 尝试分离多个JSON对象
-        json_objects = []
-        current_obj = ""
-        brace_count = 0
-        
-        for i, char in enumerate(args):
-            current_obj += char
-            if char == '{':
-                brace_count += 1
-            elif char == '}':
-                brace_count -= 1
-                if brace_count == 0 and current_obj.strip():
-                    # 完成了一个JSON对象
-                    try:
-                        parsed = json.loads(current_obj.strip())
-                        json_objects.append(parsed)
-                        current_obj = ""
-                    except json.JSONDecodeError:
-                        current_obj = ""
-        
-        if json_objects:
-            return json.dumps(json_objects[0], ensure_ascii=False)
-    
-    # 原有的修复逻辑
-    try:
-        json.loads(args)
-        return args
-    except json.JSONDecodeError as e:
-        
-        
-        # 尝试修复常见的JSON问题
-        original_args = args
-        if not args.endswith('}') and args.count('{') > args.count('}'):
-            args += '}'
-            
-        elif not args.endswith(']') and args.count('[') > args.count(']'):
-            args += ']'
-            
-        
-        try:
-            json.loads(args)
-            
-            return args
-        except json.JSONDecodeError:
-            return '{}'
 
 class SSEConnectionManager:
     """SSE 连接管理器，包含重连逻辑"""
