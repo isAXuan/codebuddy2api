@@ -33,14 +33,15 @@ codebuddy2api/
 │   │   │   ├── __init__.py
 │   │   │   ├── api_client.py    # 现 src/codebuddy_api_client.py
 │   │   │   ├── auth.py          # 现 src/codebuddy_auth_router.py 中的 OAuth2 业务逻辑
-│   │   │   ├── token_manager.py # 现 src/codebuddy_token_manager.py
-│   │   │   └── sse.py           # 现 src/sse_utils.py 中 CodeBuddy 私有 SSE 解析部分
+│   │   │   └── token_manager.py # 现 src/codebuddy_token_manager.py
+│   │   # 注：sse.py 不在 providers/codebuddy/ 下——见 services/sse_stream.py
+│   │   #     详见 03-key-splits.md §1.4
 │   │   └── anthropic.py         # 新增：Anthropic 协议（纯模型，不调用 API）
 │   │
 │   ├── services/                # 业务用例（组合 domain + providers）
 │   │   ├── __init__.py
 │   │   ├── chat_service.py      # 新增：合并 stream_handler + request_processor
-│   │   ├── sse_stream.py        # 现 src/stream_handler.py（合并后只剩纯流处理）
+│   │   ├── sse_stream.py        # 现 src/sse_utils.py（保持不拆，详见 03-key-splits.md §1.4）
 │   │   ├── request_prep.py      # 现 src/request_processor.py（合并后只剩纯请求预处理）
 │   │   ├── protocol_converters.py  # 现 src/anthropic_adapter.py（纯函数，跨 provider 协议转换；keyword_replacer 主功能并入）
 │   │   ├── auth_flow.py         # 新增：codebuddy_auth_router 的业务逻辑（**单例**）
@@ -157,7 +158,7 @@ api  →  services  →  providers
 每个文件对应一个用例（use case）：
 
 - `chat_service.py`：聊天请求的完整编排——验证 → 拿凭证 → 生成 header → 调 upstream → 聚合流 → 统计。**注意**：本身是无状态编排器，每次请求通过 `Depends(get_chat_service)` 注入；持有 per-request 状态的对象（`StreamResponseAggregator`）在方法内部 `__init__`，不放在 `__init__` 里（详见 [03-key-splits.md §3](03-key-splits.md)）
-- `sse_stream.py`：SSE 连接管理（重试，模块级单例）+ 流式响应聚合（per-request 实例）
+- `sse_stream.py`：**保持整体不拆**（来自 `src/sse_utils.py`，详见 [03-key-splits.md §1.4](03-key-splits.md) 决策）；`parse_sse_line` / `SSE_HEADERS` 是通用 SSE 工具，`OpenAICompatibilityConverter` 与 stream 处理紧耦合——两类功能留在同一文件内部分注释分隔
 - `request_prep.py`：请求体解析 / 验证 / 转换为 provider payload
 - `protocol_converters.py`：跨 provider 的纯函数协议转换（OpenAI ↔ Anthropic）
 - `auth_flow.py`：OAuth2 流程的端到端业务（start / poll / callback）。`AuthFlowService` **必须单例**（持有 `_last_auth_state` 状态），通过 `app.state.auth_flow` + `get_auth_flow(request)` 注入
@@ -189,7 +190,7 @@ api  →  services  →  providers
 - `routers/settings.py`：`/api/settings`、`/api/stats`
 - `routers/frontend.py`：挂载 `admin.html`
 
-**例外**：`routers/frontend.py` 不会被"路由 < 10 行"的规则约束——它的全部职责就是"返回 1 个静态文件 + 兜底 redirect"，42 行是合理体积。`01-target-layout.md` §4.5 的"路由应 < 10 行"规则只适用于**业务端点**（chat / messages / settings 等），不适用于**纯静态文件挂载**。
+**路由规则**（业务端点）：`routers/<protocol>.py` 中**业务端点**（chat / messages / settings 等）的函数体应 < 10 行——只做"解析参数 → 调 service → 包装响应"。**例外**：`routers/frontend.py` 是静态文件挂载（42 行），不受此约束。
 
 边界：业务路由只做三件事——**解析参数、调 service、返回响应**。所有超过 10 行的逻辑都属于 service。
 
@@ -219,13 +220,13 @@ api  →  services  →  providers
 
 | `src/anthropic_adapter.py` | `src/services/protocol_converters.py` + `src/domain/anthropic.py` | 是（拆分） |
 | `src/anthropic_router.py` | `src/api/routers/anthropic.py` | 是 |
-| `src/stream_handler.py` | `src/services/sse_stream.py`（部分并入 chat_service） | 减少（合并） |
-| `src/request_processor.py` | `src/services/request_prep.py`（部分并入 chat_service） | 减少（合并） |
+| `src/stream_handler.py` | 并入 `src/services/chat_service.py` | 减少（合并） |
+| `src/request_processor.py` | 并入 `src/services/chat_service.py` | 减少（合并） |
 | `src/settings_router.py` | `src/api/routers/settings.py` | 是 |
 | `src/frontend_router.py` | `src/api/routers/frontend.py` | 是 |
 | `src/usage_stats_manager.py` | `src/services/stats.py` | 是 |
 | `src/auth.py` + `src/dependencies.py` | `src/api/deps.py` | 是（合并） |
-| `src/sse_utils.py` | `src/providers/codebuddy/sse.py` + `src/services/openai_compat.py` | 是（拆分） |
+| `src/sse_utils.py` | `src/services/sse_stream.py`（**不拆分**——见 03-key-splits.md §1.4） | 是 |
 | `src/keyword_replacer.py` | 并入 `src/services/protocol_converters.py`（主功能）+ `src/services/chat_service.py`（系统消息相关部分） | 是（合并） |
 | `src/__init__.py`（空） | `src/core/`, `src/domain/`, `src/providers/`, `src/services/`, `src/api/` 各放空 `__init__.py` | 净增 |
 | — | `src/main.py`（新增 `create_app`） | 新增 ~30 行 |

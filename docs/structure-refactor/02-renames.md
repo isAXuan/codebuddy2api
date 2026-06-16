@@ -112,7 +112,7 @@
 | `lifespan`（async context manager） | `web.py` 直接引用 |
 | `app.state.*`（token_manager / api_client / usage_stats） | `dependencies.py` 直接读 `request.app.state.X` |
 
-## 4. 命名风格统一建议
+## 5. 命名风格统一建议
 
 - **模块名**：全小写 + 下划线（`http_client.py`，不是 `httpClient.py`）
 - **类名**：PascalCase（`TokenRotator`，不是 `token_rotator`）

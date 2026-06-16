@@ -151,7 +151,7 @@ grep -rn "httpx\." src/api/routers/oauth.py             # 应返回 0（路由�
 | 对象 | 状态类型 | 后果 |
 |---|---|---|
 | `SSEConnectionManager` | **无状态**（max_retries / retry_delay 是配置） | **可以模块级单例** |
-| `StreamResponseAggregator` | **6 个 mutable 字段**（`data`、`tool_call_map`、`tool_call_order`、`current_tool_id` 等） | **必须 per-request 实例**——并发请求会互相覆盖 tool_call_index_map |
+| `StreamResponseAggregator` | **4 个 mutable 字段**（`data` 字典含 `id/model/content/tool_calls/finish_reason/usage/system_fingerprint`、`tool_call_map`、`tool_call_order`、`current_tool_id`） | **必须 per-request 实例**——并发请求会互相覆盖 `tool_call_map`（即"哪个 index 映射到哪个 tool call"） |
 | `RequestProcessor` | 全部 `@staticmethod` | 无状态，可直接 hoist |
 | `CredentialManager` | 全部 `@staticmethod`，但调用 `token_manager` 实例方法 | 仍是静态，但持有外部依赖 |
 | `CodeBuddyStreamService` | 持有 `self.connection_manager`（无状态）+ **当前实现是 `__init__` 每次新建**——per-request 模式 | 实质是 per-request |
@@ -282,7 +282,7 @@ grep -rn "RequestProcessor\|CodeBuddyStreamService" src/ tests/  # 应返回 0
 grep -c "self\._aggregator\|self\._connection_manager" src/services/chat_service.py  # 应为 0（绝不放 __init__）
 grep -c "aggregator = StreamResponseAggregator" src/services/chat_service.py  # ≥ 1（per-request 构造）
 pytest tests/services/test_chat_service.py -v  # 集成测试流式 + 非流式两条路径
-# 重点：并发 2 个流式请求，验证 tool_call_index_map 不互相覆盖
+# 重点：并发 2 个流式请求，验证 tool_call_map 不互相覆盖（StreamResponseAggregator 字段）
 ```
 
 ## 4. 合并 `auth.py` + `dependencies.py` → `api/deps.py`
