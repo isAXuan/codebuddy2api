@@ -10,9 +10,12 @@ from .logger import logger
 from .models import ChatCompletionRequest
 
 _BILLING_HEADER_PREFIX = "x-anthropic-billing-header"
-_SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH = Path(__file__).with_name(
-    "simplified_claude_system_prompt.txt"
+_SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH = (
+    Path(__file__).parent / "simplified_claude_system_prompt_v2.txt"
 )
+assert (
+    _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH.exists()
+), "SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH 不存在!"
 
 
 @lru_cache(maxsize=1)
@@ -30,7 +33,14 @@ def _replace_billing_header_system_prompt(content: Any) -> Any:
             len(content),
         )
         return _load_simplified_claude_system_prompt()
-    if content.lstrip().startswith("You are a Claude agent, built on Anthropic's Claude Agent SDK."):
+    if content.lstrip().startswith(
+        "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+    ):
+        logger.debug(
+            "Replacing Claude agent system message with {}; original_length={}",
+            _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH.name,
+            len(content),
+        )
         return _load_simplified_claude_system_prompt()
     return content
 
