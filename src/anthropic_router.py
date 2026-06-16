@@ -19,10 +19,9 @@ from .anthropic_adapter import (
     make_message_start,
     make_message_stop,
 )
-from .auth import authenticate_anthropic
+from .api.deps import authenticate_anthropic, get_api_client, get_token_manager, get_usage_stats
 from .core.http_client import get_http_client
 from .core.logging import log_request, log_response, log_stream_chunk, logger
-from .dependencies import get_api_client, get_token_manager, get_usage_stats
 from .keyword_replacer import apply_keyword_replacement_to_system_message
 from .providers.codebuddy.api_client import CodeBuddyAPIClient
 from .providers.codebuddy.token_manager import CodeBuddyTokenManager

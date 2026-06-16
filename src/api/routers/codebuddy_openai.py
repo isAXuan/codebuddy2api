@@ -7,10 +7,9 @@ from typing import List, Optional, cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from src.auth import authenticate
+from src.api.deps import authenticate, get_api_client, get_token_manager, get_usage_stats
 from src.core.config import get_available_models as _get_available_models
 from src.core.logging import log_request, log_response, logger
-from src.dependencies import get_api_client, get_token_manager, get_usage_stats
 from src.domain.openai import (
     ModelInfo,
     ModelListResponse,

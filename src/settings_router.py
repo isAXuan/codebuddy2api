@@ -8,10 +8,9 @@ from pydantic import BaseModel
 
 from src.core.config import get_active_config, get_log_level, update_settings
 
-from .auth import authenticate
+from .api.deps import authenticate, get_usage_stats
 from .core.http_client import rebuild_http_client
 from .core.logging import apply_log_level, logger
-from .dependencies import get_usage_stats
 
 router = APIRouter()
 

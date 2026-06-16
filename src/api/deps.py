@@ -1,13 +1,22 @@
-"""
-Authentication module for CodeBuddy2API
+"""FastAPI dependency injection factories.
+
+Consolidated from the previous src/auth.py and src/dependencies.py
+(see docs/structure-refactor/03-key-splits.md §4).
 """
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer
 
 from src.core.config import get_server_password
+from src.providers.codebuddy.api_client import CodeBuddyAPIClient
+from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
+from src.usage_stats_manager import UsageStatsManager
 
 security = HTTPBearer(auto_error=False)
 
+
+# ---------------------------------------------------------------------------
+# Authentication (formerly src/auth.py)
+# ---------------------------------------------------------------------------
 
 def authenticate(credentials=Depends(security)) -> str:
     """Authenticate via Authorization: Bearer header (OpenAI style)."""
@@ -44,3 +53,19 @@ def authenticate_anthropic(request: Request) -> str:
             return token
 
     raise HTTPException(status_code=403, detail="Invalid password")
+
+
+# ---------------------------------------------------------------------------
+# app.state singletons (formerly src/dependencies.py)
+# ---------------------------------------------------------------------------
+
+def get_token_manager(request: Request) -> CodeBuddyTokenManager:
+    return request.app.state.token_manager
+
+
+def get_api_client(request: Request) -> CodeBuddyAPIClient:
+    return request.app.state.api_client
+
+
+def get_usage_stats(request: Request) -> UsageStatsManager:
+    return request.app.state.usage_stats
