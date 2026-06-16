@@ -109,7 +109,7 @@ import openai
 
 client = openai.OpenAI(
     api_key="your_secret_password_for_this_service",
-    base_url="http://127.0.0.1:8111/v1"
+    base_url="http://127.0.0.1:8111/codebuddy/v1"
 )
 
 # 非流式请求
@@ -137,7 +137,7 @@ for chunk in stream:
 **curl 命令行示例 (OpenAI 格式):**
 ```bash
 # 非流式请求
-curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
@@ -148,7 +148,7 @@ curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
   }'
 
 # 流式请求
-curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
@@ -163,7 +163,7 @@ curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
 **curl 命令行示例 (Anthropic 格式):**
 ```bash
 # 非流式请求
-curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "x-api-key: your_secret_password_for_this_service" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
@@ -176,7 +176,7 @@ curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
   }'
 
 # 非流式请求（带系统提示）
-curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "x-api-key: your_secret_password_for_this_service" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
@@ -190,7 +190,7 @@ curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
   }'
 
 # 流式请求
-curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "x-api-key: your_secret_password_for_this_service" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
@@ -204,7 +204,7 @@ curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
   }'
 
 # 带工具调用的请求
-curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "x-api-key: your_secret_password_for_this_service" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
@@ -232,14 +232,14 @@ curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
 
 ## 📝 API 端点
 
-### OpenAI 格式（base URL: `/v1`）
+### OpenAI 格式
 
-- `POST /v1/chat/completions`: 核心接口，用于发送聊天请求（OpenAI 格式）。
-- `GET /v1/models`: 获取配置的模型列表。
+- `POST /codebuddy/v1/chat/completions`: 核心接口，用于发送聊天请求（OpenAI 格式）。
+- `GET /codebuddy/v1/models`: 获取配置的模型列表。
 
-### Anthropic 格式（base URL: `/anthropic`）
+### Anthropic 格式
 
-- `POST /anthropic/v1/messages`: 核心接口，用于发送聊天请求（Anthropic 格式），支持流式和非流式。
+- `POST /codebuddy/v1/messages`: 核心接口，用于发送聊天请求（Anthropic 格式），支持流式和非流式。
 
 ### 凭证管理（需要认证）
 

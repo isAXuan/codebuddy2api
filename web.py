@@ -59,11 +59,9 @@ app.include_router(frontend_router, tags=["Frontend"])
 
 app.include_router(codebuddy_auth_router, prefix="/codebuddy", tags=["CodeBuddy OAuth2 Authentication"])
 
-app.include_router(codebuddy_router, prefix="/codebuddy", tags=["CodeBuddy Legacy API"])
+app.include_router(codebuddy_router, prefix="/codebuddy", tags=["OpenAI Compatible API"])
 
-app.include_router(codebuddy_router, prefix="/v1", tags=["OpenAI Compatible API"])
-
-app.include_router(anthropic_router, prefix="/anthropic", tags=["Anthropic Compatible API"])
+app.include_router(anthropic_router, prefix="/codebuddy", tags=["Anthropic Compatible API"])
 
 app.include_router(settings_router, prefix="/api", tags=["Settings Management"])
 
@@ -80,12 +78,9 @@ async def root():
         "version": "1.0.0",
         "description": "CodeBuddy API proxy with OpenAI and Anthropic compatible interfaces",
         "endpoints": {
-            "openai_base": "/v1",
-            "openai_chat": "/v1/chat/completions",
-            "openai_models": "/v1/models",
-            "anthropic_base": "/anthropic",
-            "anthropic_messages": "/anthropic/v1/messages",
-            "legacy_chat": "/codebuddy/v1/chat/completions",
+            "openai_chat": "/codebuddy/v1/chat/completions",
+            "openai_models": "/codebuddy/v1/models",
+            "anthropic_messages": "/codebuddy/v1/messages",
             "credentials": "/codebuddy/v1/credentials",
             "auth_start": "/codebuddy/auth/start",
             "auth_poll": "/codebuddy/auth/poll",
@@ -107,17 +102,17 @@ if __name__ == "__main__":
     logger.info(f"Main Service: http://{host}:{port}")
     logger.info("=" * 60)
     logger.info("API Endpoints (OpenAI):")
-    logger.info(f"   Base URL: http://{host}:{port}/v1")
-    logger.info(f"   Chat: POST http://{host}:{port}/v1/chat/completions")
-    logger.info(f"   Models: GET http://{host}:{port}/v1/models")
+    logger.info(f"   Base URL: http://{host}:{port}/codebuddy/v1")
+    logger.info(f"   Chat: POST http://{host}:{port}/codebuddy/v1/chat/completions")
+    logger.info(f"   Models: GET http://{host}:{port}/codebuddy/v1/models")
     logger.info("=" * 60)
     logger.info("API Endpoints (Anthropic):")
-    logger.info(f"   Base URL: http://{host}:{port}/anthropic")
-    logger.info(f"   Messages: POST http://{host}:{port}/anthropic/v1/messages")
+    logger.info(f"   Base URL: http://{host}:{port}/codebuddy")
+    logger.info(f"   Messages: POST http://{host}:{port}/codebuddy/v1/messages")
     logger.info("=" * 60)
-    logger.info("Legacy Endpoints:")
-    logger.info(f"   Chat: POST http://{host}:{port}/codebuddy/v1/chat/completions")
+    logger.info("Credentials & Auth:")
     logger.info(f"   Credentials: GET http://{host}:{port}/codebuddy/v1/credentials")
+    logger.info(f"   Auth Start: GET http://{host}:{port}/codebuddy/auth/start")
     logger.info("=" * 60)
 
     config = Config()
