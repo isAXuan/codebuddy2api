@@ -1,15 +1,18 @@
 import tempfile
 
+import pytest
+
 from src.codebuddy_token_manager import CodeBuddyTokenManager
 from src.usage_stats_manager import UsageStatsManager
 
 
 class TestTokenManagerNoCredentials:
-    def test_no_credentials(self):
+    @pytest.mark.asyncio
+    async def test_no_credentials(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             usage_stats = UsageStatsManager()
             tm = CodeBuddyTokenManager(creds_dir=tmpdir, usage_stats=usage_stats)
-            assert tm.get_next_credential() is None
+            assert await tm.get_next_credential() is None
             assert tm.get_all_credentials() == []
             assert tm.get_credentials_info() == []
 
@@ -20,16 +23,18 @@ class TestTokenManagerWithCredentials:
         tm = CodeBuddyTokenManager(creds_dir=tmpdir, usage_stats=usage_stats)
         return tm
 
-    def test_add_and_get_credential(self):
+    @pytest.mark.asyncio
+    async def test_add_and_get_credential(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             tm.add_credential("test_token_123", user_id="user1")
-            cred = tm.get_next_credential()
+            cred = await tm.get_next_credential()
             assert cred is not None
             assert cred["bearer_token"] == "test_token_123"
             assert cred["user_id"] == "user1"
 
-    def test_add_credential_with_data(self):
+    @pytest.mark.asyncio
+    async def test_add_credential_with_data(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             data = {
@@ -39,49 +44,54 @@ class TestTokenManagerWithCredentials:
                 "expires_in": 3600,
             }
             assert tm.add_credential_with_data(data, filename="test_cred.json")
-            cred = tm.get_next_credential()
+            cred = await tm.get_next_credential()
             assert cred["bearer_token"] == "bt_abc"
 
-    def test_delete_credential(self):
+    @pytest.mark.asyncio
+    async def test_delete_credential(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             tm.add_credential("token1", user_id="u1")
             tm.add_credential("token2", user_id="u2")
             assert len(tm.get_all_credentials()) == 2
-            assert tm.delete_credential_by_index(0)
+            assert await tm.delete_credential_by_index(0)
             assert len(tm.get_all_credentials()) == 1
 
-    def test_delete_invalid_index(self):
+    @pytest.mark.asyncio
+    async def test_delete_invalid_index(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
-            assert not tm.delete_credential_by_index(99)
+            assert not await tm.delete_credential_by_index(99)
 
-    def test_manual_selection(self):
+    @pytest.mark.asyncio
+    async def test_manual_selection(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             tm.add_credential("token1", user_id="u1")
             tm.add_credential("token2", user_id="u2")
-            tm.set_manual_credential(1)
-            cred = tm.get_next_credential()
+            await tm.set_manual_credential(1)
+            cred = await tm.get_next_credential()
             assert cred["bearer_token"] == "token2"
 
-    def test_clear_manual_selection(self):
+    @pytest.mark.asyncio
+    async def test_clear_manual_selection(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             tm.add_credential("token1", user_id="u1")
             tm.add_credential("token2", user_id="u2")
-            tm.set_manual_credential(1)
-            tm.clear_manual_selection()
-            cred = tm.get_next_credential()
+            await tm.set_manual_credential(1)
+            await tm.clear_manual_selection()
+            cred = await tm.get_next_credential()
             assert cred is not None
 
-    def test_auto_rotation_toggle(self):
+    @pytest.mark.asyncio
+    async def test_auto_rotation_toggle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tm = self._create_manager(tmpdir)
             assert tm.auto_rotation_enabled is True
-            tm.toggle_auto_rotation()
+            await tm.toggle_auto_rotation()
             assert tm.auto_rotation_enabled is False
-            tm.toggle_auto_rotation()
+            await tm.toggle_auto_rotation()
             assert tm.auto_rotation_enabled is True
 
     def test_get_credentials_info(self):

@@ -47,9 +47,9 @@ class RequestProcessor:
 
 class CredentialManager:
     @staticmethod
-    def get_valid_credential(token_manager: CodeBuddyTokenManager) -> Dict[str, Any]:
+    async def get_valid_credential(token_manager: CodeBuddyTokenManager) -> Dict[str, Any]:
         try:
-            credential = token_manager.get_next_credential()
+            credential = await token_manager.get_next_credential()
             if not credential:
                 raise HTTPException(status_code=401, detail="No available CodeBuddy credentials")
 

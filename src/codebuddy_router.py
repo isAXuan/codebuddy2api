@@ -52,7 +52,7 @@ async def chat_completions(
         RequestProcessor.validate_request(request_body)
 
         # 获取有效凭证
-        credential = CredentialManager.get_valid_credential(token_manager)
+        credential = await CredentialManager.get_valid_credential(token_manager)
 
         headers = api_client.generate_codebuddy_headers(
             bearer_token=credential.get('bearer_token'),
@@ -179,7 +179,7 @@ async def select_credential(
         if index is None:
             raise HTTPException(status_code=422, detail="index is required")
 
-        if not token_manager.set_manual_credential(index):
+        if not await token_manager.set_manual_credential(index):
             raise HTTPException(status_code=400, detail="Invalid credential index")
 
         return {"message": f"Credential #{index + 1} selected successfully"}
@@ -196,7 +196,7 @@ async def resume_auto_rotation(
 ):
     """恢复自动凭证轮换"""
     try:
-        token_manager.clear_manual_selection()
+        await token_manager.clear_manual_selection()
         return {"message": "Resumed automatic credential rotation"}
 
     except Exception as e:
@@ -211,7 +211,7 @@ async def toggle_auto_rotation(
 ):
     """切换自动轮换开关"""
     try:
-        is_enabled = token_manager.toggle_auto_rotation()
+        is_enabled = await token_manager.toggle_auto_rotation()
         status = "enabled" if is_enabled else "disabled"
         message = f"Auto rotation {status}"
         return {
@@ -252,7 +252,7 @@ async def delete_credential(
         if index is None or not isinstance(index, int):
             raise HTTPException(status_code=422, detail="Valid integer index is required")
 
-        if not token_manager.delete_credential_by_index(index):
+        if not await token_manager.delete_credential_by_index(index):
             raise HTTPException(status_code=400, detail="Invalid index or failed to delete credential")
 
         return {"message": f"Credential #{index + 1} deleted successfully"}

@@ -1,6 +1,7 @@
 """
 CodeBuddy Token Manager - 管理CodeBuddy认证token
 """
+import asyncio
 import glob
 import json
 import logging
@@ -28,6 +29,7 @@ class CodeBuddyTokenManager:
         self.manual_selected_index = None
         self.auto_rotation_enabled = True
         self._usage_stats = usage_stats
+        self._lock = asyncio.Lock()
         self.load_all_tokens()
         self.load_state()
 
@@ -155,87 +157,88 @@ class CodeBuddyTokenManager:
             logger.error(f"Error checking token expiry: {e}")
             return False
 
-    def get_next_credential(self) -> Optional[Dict]:
+    async def get_next_credential(self) -> Optional[Dict]:
         """获取下一个可用的凭证，根据轮换策略，并检查过期状态"""
-        if not self.credentials:
-            return None
+        async with self._lock:
+            if not self.credentials:
+                return None
 
-        # 过滤掉过期的凭证
-        valid_credentials = []
-        for i, cred in enumerate(self.credentials):
-            if not self.is_token_expired(cred['data']):
-                valid_credentials.append((i, cred))
-            else:
-                filename = os.path.basename(cred['file_path'])
-                logger.warning(f"Skipping expired credential: {filename}")
+            # 过滤掉过期的凭证
+            valid_credentials = []
+            for i, cred in enumerate(self.credentials):
+                if not self.is_token_expired(cred['data']):
+                    valid_credentials.append((i, cred))
+                else:
+                    filename = os.path.basename(cred['file_path'])
+                    logger.warning(f"Skipping expired credential: {filename}")
 
-        if not valid_credentials:
-            logger.error("No valid (non-expired) credentials available")
-            return None
+            if not valid_credentials:
+                logger.error("No valid (non-expired) credentials available")
+                return None
 
-        # 如果当前索引无效或指向过期凭证，重置到第一个有效凭证
-        current_valid_indices = [i for i, _ in valid_credentials]
-        if self.current_index not in current_valid_indices:
-            self.current_index = current_valid_indices[0]
-            self.usage_count = 0
-            logger.info(f"Reset to first valid credential index: {self.current_index}")
+            # 如果当前索引无效或指向过期凭证，重置到第一个有效凭证
+            current_valid_indices = [i for i, _ in valid_credentials]
+            if self.current_index not in current_valid_indices:
+                self.current_index = current_valid_indices[0]
+                self.usage_count = 0
+                logger.info(f"Reset to first valid credential index: {self.current_index}")
 
-        rotation_count = get_rotation_count()
+            rotation_count = get_rotation_count()
 
-        # 如果有手动选择的凭证，优先使用（如果未过期）
-        if self.manual_selected_index is not None and 0 <= self.manual_selected_index < len(self.credentials):
-            manual_cred = self.credentials[self.manual_selected_index]
-            if not self.is_token_expired(manual_cred['data']):
-                credential_filename = os.path.basename(manual_cred['file_path'])
+            # 如果有手动选择的凭证，优先使用（如果未过期）
+            if self.manual_selected_index is not None and 0 <= self.manual_selected_index < len(self.credentials):
+                manual_cred = self.credentials[self.manual_selected_index]
+                if not self.is_token_expired(manual_cred['data']):
+                    credential_filename = os.path.basename(manual_cred['file_path'])
+                    self._usage_stats.record_credential_usage(credential_filename)
+                    logger.info(f"Using manually selected credential: {credential_filename}")
+                    return manual_cred['data']
+                else:
+                    logger.warning("Manually selected credential is expired, falling back to automatic rotation")
+                    self.manual_selected_index = None
+
+            # 找到当前索引在有效凭证中的位置
+            try:
+                current_valid_position = current_valid_indices.index(self.current_index)
+            except ValueError:
+                current_valid_position = 0
+                self.current_index = current_valid_indices[0]
+                self.usage_count = 0
+
+            # 检查是否需要轮换：需要同时满足自动轮换开启 且 轮换次数大于0
+            should_rotate = self.auto_rotation_enabled and rotation_count > 0
+
+            if not should_rotate:
+                # 不轮换：固定使用当前凭证
+                credential = self.credentials[self.current_index]
+                credential_filename = os.path.basename(credential['file_path'])
                 self._usage_stats.record_credential_usage(credential_filename)
-                logger.info(f"Using manually selected credential: {credential_filename}")
-                return manual_cred['data']
-            else:
-                logger.warning("Manually selected credential is expired, falling back to automatic rotation")
-                self.manual_selected_index = None
+                if rotation_count == 0:
+                    logger.info(f"Using fixed credential (rotation count is 0): {credential_filename}")
+                else:
+                    logger.info(f"Using fixed credential (auto rotation disabled): {credential_filename}")
+                return credential['data']
 
-        # 找到当前索引在有效凭证中的位置
-        try:
-            current_valid_position = current_valid_indices.index(self.current_index)
-        except ValueError:
-            current_valid_position = 0
-            self.current_index = current_valid_indices[0]
-            self.usage_count = 0
+            # 自动轮换逻辑：当开关开启且轮换次数>0时
+            if self.usage_count >= rotation_count:
+                # 轮换到下一个有效凭证
+                next_valid_position = (current_valid_position + 1) % len(valid_credentials)
+                self.current_index = current_valid_indices[next_valid_position]
+                self.usage_count = 0  # 重置计数器
+                logger.info("Credential rotation triggered.")
 
-        # 检查是否需要轮换：需要同时满足自动轮换开启 且 轮换次数大于0
-        should_rotate = self.auto_rotation_enabled and rotation_count > 0
-
-        if not should_rotate:
-            # 不轮换：固定使用当前凭证
             credential = self.credentials[self.current_index]
+            self.usage_count += 1
+
+            # Record usage stats
             credential_filename = os.path.basename(credential['file_path'])
             self._usage_stats.record_credential_usage(credential_filename)
-            if rotation_count == 0:
-                logger.info(f"Using fixed credential (rotation count is 0): {credential_filename}")
-            else:
-                logger.info(f"Using fixed credential (auto rotation disabled): {credential_filename}")
+
+            logger.info(
+                f"Using credential: {credential_filename} "
+                f"(Usage: {self.usage_count}/{rotation_count})"
+            )
             return credential['data']
-
-        # 自动轮换逻辑：当开关开启且轮换次数>0时
-        if self.usage_count >= rotation_count:
-            # 轮换到下一个有效凭证
-            next_valid_position = (current_valid_position + 1) % len(valid_credentials)
-            self.current_index = current_valid_indices[next_valid_position]
-            self.usage_count = 0  # 重置计数器
-            logger.info("Credential rotation triggered.")
-
-        credential = self.credentials[self.current_index]
-        self.usage_count += 1
-
-        # Record usage stats
-        credential_filename = os.path.basename(credential['file_path'])
-        self._usage_stats.record_credential_usage(credential_filename)
-
-        logger.info(
-            f"Using credential: {credential_filename} "
-            f"(Usage: {self.usage_count}/{rotation_count})"
-        )
-        return credential['data']
 
     def get_all_credentials(self) -> List[Dict]:
         """获取所有凭证"""
@@ -332,51 +335,54 @@ class CodeBuddyTokenManager:
             logger.error(f"Failed to save credential: {e}")
             return False
 
-    def delete_credential_by_index(self, index: int) -> bool:
+    async def delete_credential_by_index(self, index: int) -> bool:
         """删除指定索引的凭证文件，并重新加载列表"""
-        try:
-            if not (0 <= index < len(self.credentials)):
-                logger.error(f"Invalid credential index for deletion: {index}")
+        async with self._lock:
+            try:
+                if not (0 <= index < len(self.credentials)):
+                    logger.error(f"Invalid credential index for deletion: {index}")
+                    return False
+
+                file_path = self.credentials[index]['file_path']
+                filename = os.path.basename(file_path)
+
+                if os.path.exists(file_path):
+                    os.remove(file_path)
+                    logger.info(f"Deleted credential file: {filename}")
+                else:
+                    logger.warning(f"Credential file already missing: {filename}")
+
+                # 重新加载凭证列表，重置索引等状态
+                self.load_all_tokens()
+                # 清理手动选择（若已删除的索引影响手动选择状态）
+                if self.manual_selected_index is not None and self.manual_selected_index == index:
+                    self.manual_selected_index = None
+                    logger.info("Cleared manual selection because deleted credential was selected")
+                return True
+            except Exception as e:
+                logger.error(f"Failed to delete credential at index {index}: {e}")
                 return False
 
-            file_path = self.credentials[index]['file_path']
-            filename = os.path.basename(file_path)
-
-            if os.path.exists(file_path):
-                os.remove(file_path)
-                logger.info(f"Deleted credential file: {filename}")
-            else:
-                logger.warning(f"Credential file already missing: {filename}")
-
-            # 重新加载凭证列表，重置索引等状态
-            self.load_all_tokens()
-            # 清理手动选择（若已删除的索引影响手动选择状态）
-            if self.manual_selected_index is not None and self.manual_selected_index == index:
-                self.manual_selected_index = None
-                logger.info("Cleared manual selection because deleted credential was selected")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to delete credential at index {index}: {e}")
-            return False
-
-    def set_manual_credential(self, index: int) -> bool:
+    async def set_manual_credential(self, index: int) -> bool:
         """手动选择指定索引的凭证"""
-        if 0 <= index < len(self.credentials):
-            self.manual_selected_index = index
-            self.current_index = index  # 更新当前索引
-            credential_filename = os.path.basename(self.credentials[index]['file_path'])
-            logger.info(f"Manually selected credential: {credential_filename} (index: {index})")
-            self.save_state()  # 保存状态
-            return True
-        else:
-            logger.error(f"Invalid credential index: {index}")
-            return False
+        async with self._lock:
+            if 0 <= index < len(self.credentials):
+                self.manual_selected_index = index
+                self.current_index = index  # 更新当前索引
+                credential_filename = os.path.basename(self.credentials[index]['file_path'])
+                logger.info(f"Manually selected credential: {credential_filename} (index: {index})")
+                self.save_state()  # 保存状态
+                return True
+            else:
+                logger.error(f"Invalid credential index: {index}")
+                return False
 
-    def clear_manual_selection(self):
+    async def clear_manual_selection(self):
         """清除手动选择，恢复自动轮换"""
-        self.manual_selected_index = None
-        logger.info("Cleared manual credential selection, resumed automatic rotation")
-        self.save_state()  # 保存状态
+        async with self._lock:
+            self.manual_selected_index = None
+            logger.info("Cleared manual credential selection, resumed automatic rotation")
+            self.save_state()  # 保存状态
 
     def enable_auto_rotation(self):
         """开启自动轮换"""
@@ -388,13 +394,14 @@ class CodeBuddyTokenManager:
         self.auto_rotation_enabled = False
         logger.info("Auto rotation disabled")
 
-    def toggle_auto_rotation(self):
+    async def toggle_auto_rotation(self):
         """切换自动轮换状态"""
-        self.auto_rotation_enabled = not self.auto_rotation_enabled
-        status = "enabled" if self.auto_rotation_enabled else "disabled"
-        logger.info(f"Auto rotation toggled: {status}")
-        self.save_state()  # 保存状态
-        return self.auto_rotation_enabled
+        async with self._lock:
+            self.auto_rotation_enabled = not self.auto_rotation_enabled
+            status = "enabled" if self.auto_rotation_enabled else "disabled"
+            logger.info(f"Auto rotation toggled: {status}")
+            self.save_state()  # 保存状态
+            return self.auto_rotation_enabled
 
     def get_current_credential_info(self) -> Dict:
         """获取当前使用的凭证信息"""
