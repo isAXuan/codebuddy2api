@@ -1,6 +1,5 @@
 """
-CodeBuddy Authentication Router
-基于真实CodeBuddy API的认证实现
+CodeBuddy Authentication Router - OAuth2 PKCE flow
 """
 import hashlib
 import secrets
@@ -12,28 +11,23 @@ import time
 from typing import Dict, Any, Optional
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter, HTTPException, Depends, Body
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from config import get_server_password
+from config import get_server_password, get_codebuddy_api_endpoint
+from .auth import authenticate
 import logging
 
 logger = logging.getLogger(__name__)
 
-# --- Constants ---
-CODEBUDDY_BASE_URL = 'https://www.codebuddy.cn'
+CODEBUDDY_BASE_URL = get_codebuddy_api_endpoint()
 CODEBUDDY_AUTH_TOKEN_ENDPOINT = f'{CODEBUDDY_BASE_URL}/v2/plugin/auth/token'
 CODEBUDDY_AUTH_STATE_ENDPOINT = f'{CODEBUDDY_BASE_URL}/v2/plugin/auth/state'
 _last_auth_state: Optional[str] = None
 
-# --- Router Setup ---
 router = APIRouter()
-security = HTTPBearer()
 
-# --- JWT Authentication ---
 import jwt
 
 def get_jwt_secret():
-    """基于服务密码生成JWT密钥"""
     password = get_server_password()
     if not password:
         return "fallback-secret-for-development-only"
@@ -41,17 +35,6 @@ def get_jwt_secret():
 
 JWT_SECRET = get_jwt_secret()
 ALGORITHM = "HS256"
-
-def authenticate(credentials = Depends(security)) -> str:
-    """基于服务密码的认证"""
-    password = get_server_password()
-    if not password:
-        raise HTTPException(status_code=500, detail="CODEBUDDY_PASSWORD is not configured on the server.")
-    
-    token = credentials.credentials
-    if token != password:
-        raise HTTPException(status_code=403, detail="Invalid password")
-    return token
 
 # --- Helper Functions ---
 def generate_auth_state() -> str:

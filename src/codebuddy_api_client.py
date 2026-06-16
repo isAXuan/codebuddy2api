@@ -175,12 +175,12 @@ class CodeBuddyAPIClient:
         conversation_message_id: Optional[str] = None,
         request_id: Optional[str] = None
     ) -> Dict[str, str]:
-        """
-        生成CodeBuddy API所需的完整请求头。
-        优先使用传入的会话ID，如果未提供则随机生成。
-        """
+        from config import get_codebuddy_api_endpoint
+        from urllib.parse import urlparse
+        endpoint = get_codebuddy_api_endpoint()
+        host = urlparse(endpoint).hostname or endpoint
         headers = {
-            'Host': 'www.codebuddy.cn',
+            'Host': host,
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
@@ -200,7 +200,7 @@ class CodeBuddyAPIClient:
             'X-IDE-Name': 'CLI',
             'X-IDE-Version': '1.0.7',
             'Authorization': f'Bearer {bearer_token}',
-            'X-Domain': 'www.codebuddy.cn',
+            'X-Domain': host,
             'User-Agent': 'CLI/1.0.7 CodeBuddy/1.0.7',
             'X-Product': 'SaaS',
             'X-User-Id': user_id or 'b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b'
