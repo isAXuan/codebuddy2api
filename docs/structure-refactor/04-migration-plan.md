@@ -18,20 +18,34 @@ python web.py
 - [ ] 在 `pyproject.toml` 的 `[tool.ruff.lint.per-file-ignores]` 中为新文件加例外（迁移期）
 - [ ] 备份：确保 `git status` 干净，所有改动都从 master 拉新分支后开始
 - [ ] **添加测试覆盖**（评审发现现有覆盖不足，详见末尾"测试前置"）—— 步 5b / 步 6 之前必须完成
+- [ ] **添加 `pytest-cov` 到 dev deps**（DoD #5 需要覆盖率门槛；当前 `pyproject.toml` 没有）：
+
+  ```toml
+  [project.optional-dependencies]
+  dev = [
+      ...,
+      "pytest-cov>=6.0.0",
+  ]
+  ```
+
+  ```bash
+  uv sync --extra dev
+  ```
 
 ### 测试前置清单
 
-评审发现以下高风险路径**零测试覆盖**，迁移前必须补上：
+评审发现以下高风险路径测试覆盖不足，迁移前必须补上（**注意：实际状态是 `StreamResponseAggregator` 已有 9 个测试，参见 `tests/test_stream_handler.py`，** 不需要补——之前的"0 测试"判断有误**）：
 
-| 模块 | 路径 | 应有测试数 | 优先级 |
-|---|---|---|---|
-| `CodeBuddyStreamService`（流式 / 非流式两条路径） | `tests/services/test_chat_service.py`（新） | ≥ 2（流式 + 非流式 mock） | 步 6 之前 |
-| `StreamResponseAggregator`（并发 tool_call_index_map） | `tests/services/test_chat_service.py` | ≥ 1（并发 2 个流式请求） | 步 6 之前 |
-| `codebuddy_auth_router` 业务（`start_codebuddy_auth` / `poll_codebuddy_auth_status` / JWT 解析） | `tests/services/test_auth_flow.py`（新） | ≥ 3（start / poll / JWT 边界） | 步 5b 之前 |
-| `CredentialManager.get_valid_credential` | `tests/providers/codebuddy/test_token_manager.py`（已有） | ≥ 1（轮换） | 步 4a 之前 |
-| 端到端 chat flow 集成 | `tests/api/test_chat_endpoint.py`（新） | ≥ 1（`/v1/chat/completions` 流式） | 步 6 之前 |
+| 模块 | 路径 | 现状 | 应有测试数 | 优先级 |
+|---|---|---|---|---|
+| `StreamResponseAggregator`（并发 `tool_call_map`） | `tests/test_stream_handler.py`（已有 9 个） | ✅ 9 个已覆盖，**新增**并发场景 ≥ 1 | 步 6 之前 |
+| `CodeBuddyStreamService`（流式 / 非流式两条路径） | **缺** | 0 | ≥ 2（流式 + 非流式 mock） | 步 6 之前 |
+| `codebuddy_auth_router` 业务（`start_codebuddy_auth` / `poll_codebuddy_auth_status` / JWT 解析） | **缺** | 0 | ≥ 3（start / poll / JWT 边界） | 步 5b 之前 |
+| `CredentialManager.get_valid_credential` | `tests/test_token_manager.py`（已有部分） | 部分 | ≥ 1（轮换场景） | 步 4a 之前 |
+| 端到端 chat flow 集成 | **缺** | 0 | ≥ 1（`/v1/chat/completions` 流式） | 步 6 之前 |
 
 > 这些测试**不**做行为变更，仅"挂住现状"——给后续迁移步骤提供回归网。
+> 注意：步 5b / 步 6 的工时估算**已包含**写测试的时间（详见末尾时间估算）。
 
 ---
 
@@ -73,7 +87,10 @@ python -c "import src.core; import src.domain; print('ok')"  # 应 ok（空包�
 **操作**：
 
 1. `git mv config.py src/core/config.py`
-2. **不要**修改 `load_config()` 内的 import 语句（已经是相对路径 `from src.logger` / 改为 `from src.core.logging`）
+2. **不要**修改 `load_config()` 内的 import 语句
+   - `config.py:15` 有 `from src.logger import logger`
+   - `config.py:182` 有 `from src.logger import apply_log_level`（**两处都需要修**）
+   - 改为 `from src.core.logging import logger, apply_log_level`
 3. 更新所有 import `config` 的地方（grep 范围）：
 
    ```bash
@@ -349,7 +366,7 @@ curl -I http://localhost:8111/admin
 
 | 步 | 真实工时 | 阻塞条件 |
 |---|---|---|
-| 0 | 30 min（含测试前置） | 无 |
+| 0 | **1 h**（含测试前置 + pytest-cov 装包） | 无 |
 | 1 | 5 min | 无 |
 | 1.5 | 45 min（含 10 个 import 改写 + shim 验证） | `grep -rn "from config"` 全量 |
 | 2 | 30 min | grep 替换 import + 验证 |
@@ -357,17 +374,19 @@ curl -I http://localhost:8111/admin
 | 4a | 30 min | 同上 |
 | 4b | 30 min（含 frontend 路径调整） | 同上 |
 | 5a | 20 min | 同上 |
-| 5b | **2.5-3 h**（_last_auth_state 单例化 + JWT 解析 + OAuth2 端到端冒烟） | 业务逻辑重组 |
-| 6 | **3-4 h**（业务合并 + 流式/非流式 + 2 个并发请求冒烟） | 业务合并 |
+| 5b | **4-5 h**（_last_auth_state 单例化 + JWT 解析 + OAuth2 端到端冒烟 + **写 ≥3 个新 auth 测试**） | 业务逻辑重组 + 测试编写 |
+| 6 | **5-6 h**（业务合并 + 流式/非流式 + 2 个并发请求冒烟 + **写 CodeBuddyStreamService + 端到端 chat 测试**） | 业务合并 + 测试编写 |
 | 7 | 1.5 h（含 sse_utils 不拆 + 6 个文件路径调整） | 路径调整 |
 | 8 | 30 min | 启动验证 |
 
-**总计 ~11-12 h**（评审修订：原 7.5h 偏乐观 1.5-2x）。**预算 2 天，不要 1 天**。
+**总计 ~15-16 h**（二轮评审修订：原 11-12h 仍偏乐观，**漏算了**步 5b / 步 6 的测试编写时间）。**预算 2.5-3 天，不要 2 天**。
 
 **缓冲项**：
 
 - 步 5b 的 _last_auth_state 单例化如果需要新增 `app.state.auth_flow` 初始化逻辑，+1h
-- 步 6 的并发冒烟如果发现 tool_call_index_map 真的被覆盖，+1-2h 修 bug（这恰好是评审警告的并发风险）
+- 步 5b 写测试时如果发现 OAuth2 端到端 mock 复杂（device code 流程），+1-2h
+- 步 6 的并发冒烟如果发现 `tool_call_map` 真的被覆盖，+1-2h 修 bug（这恰好是评审警告的并发风险）
+- 步 6 写 `CodeBuddyStreamService` 测试时如果发现 SSE chunk mock 复杂，+1h
 
 ## 验证清单（每步必跑）
 
@@ -495,8 +514,18 @@ from src.api.routers.oauth import router  # noqa: F401
 
 # src/stream_handler.py (shim, 步 6 后保留 1-2 周)
 """Backward-compatible shim."""
-from src.services.sse_stream import *  # noqa: F401, F403
+from src.services.chat_service import *  # noqa: F401, F403
+
+# 步 7 移动的 router 也需要 shim（如果步 7 在 shim 窗口内执行）：
+# src/anthropic_router.py
+# src/frontend_router.py
+# src/settings_router.py
+"""Backward-compatible shim."""
+from src.api.routers.anthropic import router  # noqa: F401
+# 同上：frontend / settings router 的 shim
 ```
+
+**注意**：shim 文件名是**旧**路径，**新**模块名是 `src.api.routers.codebuddy_openai` / `src.services.chat_service` 等——评审抓出**原方案误把 shim 写为 `from src.services.sse_stream import *`**，但 `sse_stream.py` 装的是 `sse_utils.py` 的内容（不是 `stream_handler.py` 的），且步 6 把 `stream_handler.py` 内容并入 `chat_service.py`——所以旧 `stream_handler.py` 路径的 shim 应指向 `chat_service`。
 
 删除时机：2 周后无 issue + 所有外部脚本都更新了 import。
 
@@ -510,6 +539,7 @@ from src.services.sse_stream import *  # noqa: F401, F403
 |---|---|---|---|---|
 | 删除 `codebuddy_auth_router` 中的 `authenticate` | P1.2 | 步 5a / 5b | **本路线图 5a 先做** | 5a 合并 `auth.py + dependencies.py → api/deps.py` 时**不**复制 `codebuddy_auth_router` 里的重复 `authenticate`；旧 `codebuddy_auth_router.py` 删掉后 P1.2 自动满足 |
 | 消除全局单例 | P2.3 | 步 1.5 / 5b / 6 | **P2.3 先做** | P2.3 删 `app.state.X` → 改为 `Depends(get_X)`；本路线图依赖 `app.state` 注入 `AuthFlowService` / `ChatService`。必须 P2.3 落地后才能跑本路线图 5b/6 |
+| `load_config()` 改为显式 init | P2.2 | 步 1.5 | **P2.2 先做** | P2.2 要求 `load_config()` **不在**模块 import 时执行（避免 import 副作用），改为 `web.py` lifespan 中调用。但本路线图步 1.5 **保留**模块级 `load_config()`（最小改动原则）。**冲突**——本路线图步 1.5 完成后 P2.2 落地时要再改一次 `config.py` 的初始化逻辑 |
 | `CODEBUDDY_SSL_VERIFY` 统一 | P0.4 | 不涉及 | P0.4 先做 | 互不相关 |
 | 端点 URL 统一 | P1.4 | 不涉及 | P1.4 先做 | 互不相关 |
 | 重复 `authenticate` 删除 | P1.2 | 步 5a | 本路线图 5a 同时处理 | 5a 不复制重复 `authenticate` 即等于执行 P1.2 |
@@ -519,11 +549,13 @@ from src.services.sse_stream import *  # noqa: F401, F403
 ```
 1. refactoring-roadmap.md P0 全部（P0.1-P0.5 安全 / 构建）
 2. refactoring-roadmap.md P2.3（消除全局单例）  ← 必须先做
-3. 本路线图 步 0（含测试前置）
-4. 本路线图 步 1-8
-5. refactoring-roadmap.md P1.2 / P1.4 等剩余项
-6. refactoring-roadmap.md P2.1 / P2.2 / P2.4-2.6
+3. refactoring-roadmap.md P2.2（load_config 显式化）  ← 必须先做
+4. 本路线图 步 0（含测试前置 + pytest-cov）
+5. 本路线图 步 1-8
+6. refactoring-roadmap.md P1.2 / P1.4 等剩余项
+7. refactoring-roadmap.md P2.1 / P2.4-2.6
 ```
 
 > P2.3 强制先做的原因：步 5b 引入 `AuthFlowService` 单例（`app.state.auth_flow`），如果 P2.3 还没落地，步 5b 会再写一次"app.state 注入"模式，P2.3 落地时又要改一次。
+> P2.2 强制先做的原因：步 1.5 把 `load_config()` 仍保留在模块级（import 时执行），与 P2.2 的"显式 init"目标相反——必须 P2.2 先做，步 1.5 才能配合。
 
