@@ -53,7 +53,7 @@ async def save_settings(new_settings: Settings, _token: str = Depends(authentica
         return {"message": "设置已保存并成功热加载！"}
     except Exception as e:
         logger.error(f"Error saving settings: {e}")
-        raise HTTPException(status_code=500, detail="无法保存设置文件。")
+        raise HTTPException(status_code=500, detail="Failed to save settings file.")
 
 @router.get("/stats", summary="Get usage statistics")
 async def get_usage_stats(

@@ -163,15 +163,15 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
                             "expires_in": 1800,
                             "interval": 5,
                             "status": "awaiting_login",
-                            "instructions": "请点击链接完成CodeBuddy登录",
-                            "message": "请使用提供的链接登录CodeBuddy",
+"instructions": "Please click the link to complete CodeBuddy login",
+                             "message": "Please use the provided link to log in to CodeBuddy",
                             "platform": "CLI"
                         }
 
         return {
             "success": False,
             "error": "auth_start_failed",
-            "message": "无法启动认证流程"
+            "message": "Failed to start authentication flow"
         }
 
     except Exception as e:
@@ -179,7 +179,7 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
         return {
             "success": False,
             "error": "auth_start_failed",
-            "message": f"认证启动失败: {str(e)}"
+            "message": f"Authentication start failed: {str(e)}"
         }
 
 async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
@@ -206,7 +206,7 @@ async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
                     data = result.get('data', {})
                     return {
                         "status": "success",
-                        "message": "认证成功！",
+                        "message": "Authentication successful!",
                         "token_data": {
                             "access_token": data.get('accessToken'),
                             "bearer_token": data.get('accessToken'),
@@ -230,7 +230,7 @@ async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
             else:
                 return {
                     "status": "error",
-                    "message": f"API请求失败，状态码: {response.status_code}",
+                    "message": f"API request failed, status code: {response.status_code}",
                     "response_text": response.text
                 }
 
@@ -238,7 +238,7 @@ async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
         logger.error(f"轮询认证状态失败: {e}")
         return {
             "status": "error",
-            "message": f"轮询失败: {str(e)}"
+            "message": f"Polling failed: {str(e)}"
         }
 
 async def save_codebuddy_token(token_data: Dict[str, Any], token_manager) -> bool:
@@ -368,7 +368,7 @@ async def start_device_auth():
         return {
             "success": False,
             "error": "Unexpected error",
-            "message": f"认证启动失败: {str(e)}"
+            "message": f"Authentication start failed: {str(e)}"
         }
 
 @router.post("/auth/poll", summary="Poll for OAuth token")
@@ -402,33 +402,33 @@ async def poll_for_token(
                         "refresh_token": token_data.get('refresh_token'),
                         "scope": token_data.get('scope'),
                         "saved": token_saved,
-                        "message": "认证成功！🎉",
+                        "message": "Authentication successful! 🎉",
                         "user_info": token_data,
                         "domain": token_data.get('domain')
                     }, status_code=200)
                 else:
                     return JSONResponse(content={
                         "error": "invalid_token_response",
-                        "error_description": "API返回的响应中没有找到token"
+                        "error_description": "No token found in the API response"
                     }, status_code=400)
         elif poll_result.get('status') == 'pending':
             # 仍在等待
             return JSONResponse(content={
                 "error": "authorization_pending",
-                "error_description": poll_result.get('message', '等待用户登录...'),
+                "error_description": poll_result.get('message', 'Waiting for user login...'),
                 "code": poll_result.get('code')
             }, status_code=400)
         else:
             # 错误状态
             return JSONResponse(content={
                 "error": "auth_error",
-                "error_description": poll_result.get('message', '认证过程发生错误'),
+                "error_description": poll_result.get('message', 'An error occurred during authentication'),
                 "details": poll_result
             }, status_code=400)
     else:
         return JSONResponse(content={
             "error": "missing_parameters",
-            "error_description": "缺少必要的参数：auth_state"
+            "error_description": "Missing required parameter: auth_state"
         }, status_code=400)
 
 @router.get("/auth/callback", summary="OAuth2 callback endpoint")
@@ -436,13 +436,13 @@ async def oauth_callback(code: str = None, state: str = None, error: str = None)
     """OAuth2回调端点"""
     if error:
         return JSONResponse(
-            content={"error": error, "error_description": "授权被拒绝或出现错误"},
+            content={"error": error, "error_description": "Authorization was denied or an error occurred"},
             status_code=400
         )
 
     return JSONResponse(
         content={
-            "message": "授权成功！请返回应用程序。",
+            "message": "Authorization successful! Please return to the application.",
             "code": code,
             "state": state
         }

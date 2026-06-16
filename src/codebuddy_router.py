@@ -79,7 +79,7 @@ async def chat_completions(
         raise
     except Exception as e:
         logger.error(f"CodeBuddy V1 API错误: {e}")
-        raise HTTPException(status_code=500, detail=f"内部服务器错误: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @router.get("/v1/models")
 async def list_v1_models(_token: str = Depends(authenticate)):
@@ -97,7 +97,7 @@ async def list_v1_models(_token: str = Depends(authenticate)):
 
     except Exception as e:
         logger.error(f"获取V1模型列表错误: {e}")
-        raise HTTPException(status_code=500, detail="获取模型列表失败")
+        raise HTTPException(status_code=500, detail="Failed to retrieve model list")
 
 @router.get("/v1/credentials", summary="List all available credentials")
 async def list_credentials(
