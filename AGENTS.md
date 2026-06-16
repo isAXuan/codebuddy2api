@@ -7,78 +7,75 @@ FastAPI proxy service that wraps CodeBuddy's official API into an OpenAI-compati
 ## Run / Dev
 
 ```bash
-# Install (uses uv, not pip directly)
-uv sync --extra dev
-
-# Run dev server (Hypercorn ASGI)
-python web.py
-
-# Run via Docker
-docker compose up --build
+uv sync --extra dev     # install deps
+python web.py            # run dev server (Hypercorn ASGI)
+docker compose up --build  # run via Docker
 ```
 
-Entry point is `web.py`. It creates the FastAPI app and runs `hypercorn` in-process. There is no separate dev/watch mode — just restart.
+Entry point is `web.py`. No separate dev/watch mode — just restart.
 
 ## Verify (run after every change)
 
 ```bash
 ruff check .          # lint
-mypy .                # type check (mypy)
-pyright               # type check (pyright)
-pytest                # tests
+mypy src/             # type check
+pytest                # tests (no test files yet)
 ```
 
 ## Config
 
 - Multi-layered: in-memory hot-settings > `config/config.json` > `.env` > hardcoded defaults
 - `CODEBUDDY_PASSWORD` is **required** — service returns 500 if unset
-- Default API endpoint is `codebuddy.cn` (not `.ai` as README suggests — code wins)
+- `CODEBUDDY_SSL_VERIFY` now goes through the config system (not `os.getenv`)
+- Default API endpoint is `codebuddy.cn` — configurable, used dynamically everywhere
 - Credentials stored as JSON files in `.codebuddy_creds/`; token manager auto-rotates them
 - Settings changes via Web UI persist to `config/config.json` and hot-reload without restart
 
 ## Architecture
 
 ```
-web.py              → FastAPI app, lifespan, mounts all routers
-config.py           → Config loading/hot-reload/save (singleton module, auto-loads on import)
+web.py                    → FastAPI app, lifespan, mounts all routers
+config.py                 → Config loading/hot-reload/save (singleton module, auto-loads on import)
 src/
-  auth.py           → Bearer token auth (password == CODEBUDDY_PASSWORD)
-  models.py         → Pydantic request/response models
-  codebuddy_router.py    → Core /v1/chat/completions + /v1/models + /v1/credentials
-  codebuddy_api_client.py → HTTP client to CodeBuddy backend (httpx, async)
+  auth.py                 → Bearer token auth (password == CODEBUDDY_PASSWORD)
+  http_client.py          → HTTP client pool + lifecycle manager (imports lifecycle_manager for web.py)
+  sse_utils.py            → SSE parsing, formatting, OpenAI compatibility converter
+  stream_handler.py       → SSE connection manager, response aggregator, stream/non-stream service
+  request_processor.py    → Request validation + payload prep, credential selection
+  codebuddy_router.py     → Route definitions only (~240 lines, delegates to other modules)
+  codebuddy_api_client.py → CodeBuddy header generation, message conversion
   codebuddy_token_manager.py → Credential loading, rotation, state persistence
   codebuddy_auth_router.py → OAuth2 PKCE flow for auto-acquiring CodeBuddy tokens
-  keyword_replacer.py    → Replaces competitor names in responses (Claude→CodeBuddy etc.)
-  frontend_router.py     → Serves frontend/admin.html
-  settings_router.py     → GET/POST /api/settings, /api/stats
-  usage_stats_manager.py → Singleton, in-memory thread-safe counters
-frontend/admin.html      → Single-file Web UI
+  keyword_replacer.py     → Replaces competitor names in responses
+  frontend_router.py      → Serves frontend/admin.html
+  settings_router.py      → GET/POST /api/settings, /api/stats
+  usage_stats_manager.py  → Singleton, in-memory thread-safe counters
+  models.py               → Pydantic request/response models
+frontend/admin.html       → Single-file Web UI
 ```
 
 ## Key Gotchas
 
-- **No requirements.txt** — deps are in `pyproject.toml` + `uv.lock`. Use `uv sync`, not `pip install -r requirements.txt`
-- **No test suite currently** — pytest is installed but no test files exist yet
-- **No linter/formatter config** — no ruff config, pre-commit hooks, or pyproject.toml tool sections yet
-- **No .gitignore** — `.codebuddy_creds/`, `config/`, `.venv/`, `__pycache__/` are not excluded from git
+- **No requirements.txt** — deps are in `pyproject.toml` + `uv.lock`. Use `uv sync`, not pip
+- **No test suite yet** — pytest is installed but no test files exist
 - `config.py` imports `dotenv` at module load; `python-dotenv` must be installed before any module that reads config
-- Router modules use **lazy imports** from `config` (e.g. `from config import get_available_models` inside functions) to avoid circular-import issues at startup — follow this pattern when adding new config-dependent code
-- `codebuddy_router.py` is 845 lines and handles both streaming and non-streaming proxy logic; the `lifecycle_manager` it exports manages the httpx client pool lifecycle
-- CodeBuddy's API is stream-only; non-stream requests are assembled by buffering SSE chunks in `codebuddy_router.py`
+- CodeBuddy's API is stream-only; non-stream requests are assembled by buffering SSE chunks in `stream_handler.py`
 - `keyword_replacer.py` mutates responses to swap competitor names — be aware when debugging response content issues
+- Endpoint URLs (`Host`, `X-Domain`) are now extracted dynamically from `CODEBUDDY_API_ENDPOINT` config
+- `authenticate` is defined once in `src/auth.py` — other modules import from there
 
 ## Docker
 
-- Dockerfile uses `hypercorn web:app` as CMD; `entrypoint.sh` fixes volume ownership then drops to non-root `appuser` via `gosu`
+- Dockerfile references `requirements.txt` which doesn't exist — needs update to use `uv` (P0 in roadmap)
 - Volume mounts: `./config:/app/config` and `./codebuddy_creds:/app/.codebuddy_creds`
-- `config/config.json` must exist as a file (even empty `{}`) before Docker first run, otherwise the mount creates a directory instead
+- `config/config.json` must exist as a file (even empty `{}`) before Docker first run
 
 ## API Routes
 
 | Route | Auth | Purpose |
 |---|---|---|
 | `POST /codebuddy/v1/chat/completions` | Bearer (password) | Core chat proxy |
-| `GET /codebuddy/v1/models` | None | List configured models |
+| `GET /codebuddy/v1/models` | Bearer | List configured models |
 | `GET /codebuddy/v1/credentials` | Bearer | List loaded credentials |
 | `POST /codebuddy/v1/credentials/delete` | Bearer | Delete credential by index |
 | `GET /codebuddy/auth/start` | None | Begin OAuth2 flow |
