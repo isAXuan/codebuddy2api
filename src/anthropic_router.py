@@ -26,7 +26,7 @@ from .dependencies import get_api_client, get_token_manager, get_usage_stats
 from .http_client import get_http_client
 from .keyword_replacer import apply_keyword_replacement_to_system_message
 from .logger import log_request, log_response, log_stream_chunk, logger
-from .request_processor import CredentialManager
+from .request_processor import CredentialManager, _strip_billing_header
 from .sse_utils import SSE_HEADERS, parse_sse_line
 from .stream_handler import StreamResponseAggregator, get_codebuddy_api_url
 from .usage_stats_manager import UsageStatsManager
@@ -48,12 +48,12 @@ def _prepare_codebuddy_payload(anthropic_body: Dict[str, Any]) -> Dict[str, Any]
 
     if system_prompt:
         if isinstance(system_prompt, str):
-            openai_messages.append({"role": "system", "content": system_prompt})
+            openai_messages.append({"role": "system", "content": _strip_billing_header(system_prompt)})
         elif isinstance(system_prompt, list):
             text_parts = []
             for block in system_prompt:
                 if isinstance(block, dict) and block.get("type") == "text":
-                    text_parts.append(block.get("text", ""))
+                    text_parts.append(_strip_billing_header(block.get("text", "")))
             if text_parts:
                 openai_messages.append({"role": "system", "content": "\n".join(text_parts)})
 
@@ -173,6 +173,7 @@ def _prepare_codebuddy_payload(anthropic_body: Dict[str, Any]) -> Dict[str, Any]
 
     for msg in payload.get("messages", []):
         if msg.get("role") == "system":
+            msg["content"] = _strip_billing_header(msg.get("content"))
             msg["content"] = apply_keyword_replacement_to_system_message(msg.get("content"))
 
     return payload

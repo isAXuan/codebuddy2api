@@ -1,3 +1,4 @@
+import re
 from typing import Any, Dict
 
 from fastapi import HTTPException
@@ -6,6 +7,20 @@ from .codebuddy_token_manager import CodeBuddyTokenManager
 from .keyword_replacer import apply_keyword_replacement_to_system_message
 from .logger import logger
 from .models import ChatCompletionRequest
+
+_BILLING_HEADER_RE = re.compile(
+    r"^x-anthropic-billing-header:\s*[^\n]*\n",
+    re.IGNORECASE,
+)
+
+
+def _strip_billing_header(content: Any) -> Any:
+    if not isinstance(content, str):
+        return content
+    stripped = _BILLING_HEADER_RE.sub("", content)
+    if stripped != content:
+        logger.debug("Stripped x-anthropic-billing-header prefix from system message")
+    return stripped
 
 
 class RequestProcessor:
@@ -28,6 +43,7 @@ class RequestProcessor:
 
         for msg in payload.get("messages", []):
             if msg.get("role") == "system":
+                msg["content"] = _strip_billing_header(msg.get("content"))
                 msg["content"] = apply_keyword_replacement_to_system_message(msg.get("content"))
 
         return payload
