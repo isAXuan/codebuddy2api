@@ -1,0 +1,53 @@
+# podman / docker compose for CodeBuddy2API
+# 兼容 docker compose v2 与 podman-compose
+#
+# 使用:
+#   podman-compose up -d            # 启动
+#   podman-compose logs -f          # 查看日志
+#   podman-compose down             # 停止
+#   podman-compose down -v          # 停止并清空持久化数据
+#
+services:
+  codebuddy2api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 可选:把当前 git commit 写入镜像 label
+        CODEBUDDY2API_GIT_COMMIT_HASH: ${GIT_COMMIT_HASH:-dev}
+    image: codebuddy2api:latest
+    container_name: codebuddy2api
+    restart: unless-stopped
+
+    ports:
+      - "${CODEBUDDY_PORT:-8111}:8111"
+
+    environment:
+      # 监听全部接口,容器内固定
+      CODEBUDDY_HOST: "0.0.0.0"
+      CODEBUDDY_PORT: "8111"
+      CODEBUDDY_LOG_LEVEL: "${CODEBUDDY_LOG_LEVEL:-INFO}"
+      CODEBUDDY_API_ENDPOINT: "${CODEBUDDY_API_ENDPOINT:-https://www.codebuddy.cn}"
+      # 持久化目录
+      CODEBUDDY_CREDS_DIR: "/app/data/creds"
+      # 鉴权密码(必填):启动 OAuth 时也需要
+      CODEBUDDY_PASSWORD: "${CODEBUDDY_PASSWORD:?CODEBUDDY_PASSWORD is required, set it in .env or env}"
+      # 可选:自定义模型列表
+      CODEBUDDY_MODELS: "${CODEBUDDY_MODELS:-}"
+      # 可选:超时
+      CODEBUDDY_REQUEST_TIMEOUT: "${CODEBUDDY_REQUEST_TIMEOUT:-300}"
+      CODEBUDDY_CONNECT_TIMEOUT: "${CODEBUDDY_CONNECT_TIMEOUT:-30}"
+
+    volumes:
+      - codebuddy-data:/app/data:Z
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8111/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  codebuddy-data:
+    name: codebuddy-data
