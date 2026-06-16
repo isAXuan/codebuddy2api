@@ -572,8 +572,8 @@ from src.api.routers.anthropic import router  # noqa: F401
 
 ```
 1. refactoring-roadmap.md P0 全部（P0.1-P0.5 安全 / 构建）
-2. refactoring-roadmap.md P2.3（消除全局单例）  ← 必须先做
-3. refactoring-roadmap.md P2.2（load_config 显式化）  ← 必须先做
+2. refactoring-roadmap.md P2.3（消除全局单例）  ← 在本路线图步 5b 之前完成
+3. refactoring-roadmap.md P2.2（load_config 显式化）  ← 在本路线图步 1.5 之前完成更省事
 4. 本路线图 步 0（含测试前置 + pytest-cov）
 5. 本路线图 步 1-8
 6. refactoring-roadmap.md P1.2 / P1.4 等剩余项
@@ -582,4 +582,19 @@ from src.api.routers.anthropic import router  # noqa: F401
 
 > P2.3 强制先做的原因：步 5b 引入 `AuthFlowService` 单例（`app.state.auth_flow`），如果 P2.3 还没落地，步 5b 会再写一次"app.state 注入"模式，P2.3 落地时又要改一次。
 > P2.2 强制先做的原因：步 1.5 把 `load_config()` 仍保留在模块级（import 时执行），与 P2.2 的"显式 init"目标相反——必须 P2.2 先做，步 1.5 才能配合。
+
+### 2026/06/16 修订：约束放宽
+
+原 "P2.3 / P2.2 必须先做" 的硬阻塞实际上**只对步 5b / 步 6 / 步 1.5 内部细节生效**，对步 1-4（纯路径平移）**完全无影响**。具体：
+
+- **步 1（建包骨架）/ 步 2（搬 logger、http_client）/ 步 3（搬 models、schemas）/ 步 4（搬 codebuddy_* 文件）**：纯 `git mv` + import 改名，与 `app.state.*` 模式无关，与 `load_config()` 调用时机无关——**可以无视 P2.3 / P2.2 直接做**。
+- **步 1.5（搬 config.py）**：保留模块级 `load_config()` 与 P2.2 风格相反，但属于"挪文件不改行为"的过渡，落地后 P2.2 再改一次也很轻。**可做**。
+- **步 5b（拆 codebuddy_auth_router → AuthFlowService）**：路线图自己要求 `AuthFlowService` 单例化（因为持有 `_last_auth_state`），通过 `app.state.auth_flow` 注入——这与 P2.3 的精神（普通无状态服务走 `Depends` 工厂，有跨请求状态的服务保留 `app.state` 单例）**并不冲突**。即便 P2.3 未落地，5b 仍可执行，写法与最终目标一致。
+- **步 6（合并 chat_service）**：`ChatService` 本来就是无状态的，每次请求 `Depends(get_chat_service)` 新建实例，与 P2.3 完全一致——可独立推进。
+
+**修正后的实际约束**：
+- 步 1-4：与 P2.3 / P2.2 **正交**，可并行 / 可任意顺序。
+- 步 5b / 步 6：可按本路线图既定方案推进，**不强依赖 P2.3 先落地**。
+
+
 
