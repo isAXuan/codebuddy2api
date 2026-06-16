@@ -214,8 +214,14 @@ python web.py
 3. `web.py` 改为 `from src.api.routers.codebuddy_openai import router as openai_router`
 4. **frontend 路径调整**（评审发现）：
    - `src/frontend_router.py`（即 `src/api/routers/frontend.py`）当前用 `os.path.dirname(__file__) + "/../frontend/admin.html"`
-   - 文件在 `src/api/routers/` 下后，原 `../frontend` 仍然正确（`src/api/routers/../frontend` = `src/api/frontend`，**错**！）
-   - 修正为 `Path(__file__).parents[2] / "frontend" / "admin.html"`（`src/api/routers/frontend.py` → `src/api/routers/..` = `src/api/` → `..` = `src/` → `..` = 项目根 → `/frontend/admin.html`）
+   - 实际算术：文件在 `src/api/routers/frontend.py`
+     - `Path(__file__).parent` = `src/api/routers/`
+     - `.parents[0]` = `src/api/`
+     - `.parents[1]` = `src/`
+     - `.parents[2]` = `src/`（**错**——会指向 `src/frontend/admin.html` 而该路径不存在）
+     - `.parents[3]` = `<repo root>` ✓
+   - **修正为** `Path(__file__).parents[3] / "frontend" / "admin.html"`
+   - 顺带说明：原 `os.path.dirname(__file__) + "/../frontend/admin.html"` 当前实际也是错的（指向 `src/frontend/admin.html` 而非项目根）——本次重构顺带修复
 5. 跑全套验证
 
 **涉及 import 的文件**：基本是 `src/` 下所有用到 CodeBuddy 模块的文件，外加 `web.py` 和 `tests/`。
@@ -434,7 +440,7 @@ kill $SERVER_PID
 
 | # | 验收项 | 验证命令 |
 |---|---|---|
-| 1 | **零旧 import 路径** | `grep -rn "from src\.logger\|from src\.http_client\|from src\.models\|from src\.schemas\|from src\.codebuddy_\|from src\.stream_handler\|from src\.request_processor\|from src\.anthropic_adapter\|from src\.usage_stats_manager\|from src\.settings_router\|from src\.frontend_router\|from src\.anthropic_router\|from src\.auth \|from src\.dependencies" src/ tests/ web.py config.py 2>/dev/null \| grep -v shim` 应返回 0 行 |
+| 1 | **零旧 import 路径**（**仅在 shim 全部删除后验证**） | `grep -rn "from src\.logger\|from src\.http_client\|from src\.models\|from src\.schemas\|from src\.codebuddy_\|from src\.stream_handler\|from src\.request_processor\|from src\.anthropic_adapter\|from src\.usage_stats_manager\|from src\.settings_router\|from src\.frontend_router\|from src\.anthropic_router\|from src\.auth \|from src\.dependencies" src/ tests/ web.py config.py 2>/dev/null \| grep -v shim` 应返回 0 行 —— **前置条件**：`src/codebuddy_router.py`、`src/codebuddy_auth_router.py`、`src/stream_handler.py` 等 shim 全部删除（详见末尾 shim 段）；否则 grep 会命中 shim 中的 re-export 误报。**分两阶段**：阶段 1（迁移刚完成）允许 shim 存在，DoD #1 部分通过；阶段 2（shim 删除后 1-2 周）DoD #1 全部通过 |
 | 2 | **零 config.py 根目录 import**（除 shim） | `grep -rn "from config\|import config" src/ tests/ web.py 2>/dev/null \| grep -v "from config import\*  *# shim"` 应返回 0 行 |
 | 3 | **层方向正确** | 跑 [01-target-layout.md §7.5](01-target-layout.md) 的 4 个 grep，应全部返回 0 |
 | 4 | **lint / type check 干净** | `ruff check . && mypy src/` 零错误 |

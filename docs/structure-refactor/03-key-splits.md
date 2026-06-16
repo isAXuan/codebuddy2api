@@ -76,7 +76,7 @@ grep -c "parse_sse_data_line\|format_sse_error_chunk\|OpenAIStreamEncoder" src/s
 `codebuddy_auth_router.py` 把两件事压在一个文件：
 
 - **业务**：`AuthStateManager`、PKCE 计算、HTTP 调 OAuth2 端点、轮询、错误处理
-- **路由**：`@router.get("/auth/start")`、`@router.get("/auth/poll")` 等端点定义
+- **路由**：`@router.get("/auth/start")`、`@router.post("/auth/poll")`、`@router.get("/auth/callback")` 共 **3 个**端点定义
 
 后果：业务逻辑没法单测（被路由绑定）、路由文件 448 行维护困难。
 
@@ -98,8 +98,12 @@ src/api/routers/oauth.py     # 路由，~110 行
   async def auth_start(auth_flow: AuthFlowService = Depends(get_auth_flow)):
       return await auth_flow.start()
 
-  @router.get("/auth/poll")
+  @router.post("/auth/poll")
   async def auth_poll(...): ...
+
+  @router.get("/auth/callback")
+  async def auth_callback(code: str, auth_flow: AuthFlowService = Depends(get_auth_flow)):
+      return await auth_flow.exchange(code)
 ```
 
 #### 关键警告：`_last_auth_state` 状态必须单例
@@ -138,7 +142,7 @@ src/api/routers/oauth.py     # 路由，~110 行
 
 ```bash
 grep -c "^async def\|^def" src/services/auth_flow.py    # 应 ≥ 5（业务方法）
-grep -c "@router\." src/api/routers/oauth.py            # 应 ≤ 5（端点）
+grep -c "@router\." src/api/routers/oauth.py            # 应 = 3（start / poll / callback）
 grep -rn "httpx\." src/api/routers/oauth.py             # 应返回 0（路由不直接调 HTTP）
 ```
 
@@ -150,7 +154,7 @@ grep -rn "httpx\." src/api/routers/oauth.py             # 应返回 0（路由�
 
 | 对象 | 状态类型 | 后果 |
 |---|---|---|
-| `SSEConnectionManager` | **无状态**（max_retries / retry_delay 是配置） | **可以模块级单例** |
+| `SSEConnectionManager` | **无状态**（`max_retries` / `retry_delay` 是不可变配置） | **模块级单例**（`sse_stream.py` 顶层 `_connection_manager = SSEConnectionManager()`）——所有请求共享，但**无状态所以安全** |
 | `StreamResponseAggregator` | **4 个 mutable 字段**（`data` 字典含 `id/model/content/tool_calls/finish_reason/usage/system_fingerprint`、`tool_call_map`、`tool_call_order`、`current_tool_id`） | **必须 per-request 实例**——并发请求会互相覆盖 `tool_call_map`（即"哪个 index 映射到哪个 tool call"） |
 | `RequestProcessor` | 全部 `@staticmethod` | 无状态，可直接 hoist |
 | `CredentialManager` | 全部 `@staticmethod`，但调用 `token_manager` 实例方法 | 仍是静态，但持有外部依赖 |
@@ -188,12 +192,14 @@ class ChatService:
         self._stats.record_model_usage(payload["model"])
         # ↓ 关键：aggregator 在方法内 new，绝不放 __init__
         aggregator = StreamResponseAggregator()
+        # ↓ connection_manager 是模块级单例（在 services/sse_stream.py 顶层）
+        # 持重试配置（max_retries / retry_delay）但无 mutable 状态，可安全共享
         if chat_request.stream:
             return StreamingResponse(
-                self._stream_with_aggregator(payload, headers, aggregator),
+                self._stream_with_aggregator(payload, headers, aggregator, _connection_manager),
                 ...
             )
-        return await self._collect_with_aggregator(payload, headers, aggregator)
+        return await self._collect_with_aggregator(payload, headers, aggregator, _connection_manager)
 ```
 
 在 `api/deps.py` 中：
@@ -255,8 +261,8 @@ src/services/chat_service.py    # 业务用例，~250 行
       def _parse_request(self, raw_body): ...                 # 静态等价
       def _prepare_payload(self, chat_request): ...
       async def _select_credential(self): ...
-      async def _handle_streaming(self, payload, headers): ...   # 内部 new aggregator
-      async def _handle_blocking(self, payload, headers): ...    # 内部 new aggregator
+      async def _handle_streaming(self, payload, headers, connection): ...   # 内部 new aggregator
+      async def _handle_blocking(self, payload, headers, connection): ...    # 内部 new aggregator
 ```
 
 ### 3.3 为什么这样合并
@@ -281,6 +287,8 @@ async def chat_completions(
 grep -rn "RequestProcessor\|CodeBuddyStreamService" src/ tests/  # 应返回 0
 grep -c "self\._aggregator\|self\._connection_manager" src/services/chat_service.py  # 应为 0（绝不放 __init__）
 grep -c "aggregator = StreamResponseAggregator" src/services/chat_service.py  # ≥ 1（per-request 构造）
+grep -c "_connection_manager" src/services/sse_stream.py  # ≥ 1（模块级单例）
+grep -c "_connection_manager" src/services/chat_service.py  # 0（不在 chat_service 内单例化）
 pytest tests/services/test_chat_service.py -v  # 集成测试流式 + 非流式两条路径
 # 重点：并发 2 个流式请求，验证 tool_call_map 不互相覆盖（StreamResponseAggregator 字段）
 ```
