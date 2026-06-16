@@ -15,10 +15,6 @@ logger = logging.getLogger(__name__)
 class CodeBuddyAPIClient:
     """CodeBuddy API客户端"""
 
-    def __init__(self):
-        self.base_url = get_codebuddy_api_endpoint()
-        self.api_endpoint = self.base_url  # 直接使用base_url，不需要plugin前缀
-
     def convert_openai_to_codebuddy_messages(self, openai_messages: List[Dict]) -> List[Dict]:
         """将OpenAI格式消息转换为CodeBuddy格式"""
         codebuddy_messages = []

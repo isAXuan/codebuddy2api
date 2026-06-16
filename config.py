@@ -34,6 +34,8 @@ _DEFAULT_CONFIG = {
     "CODEBUDDY_SSL_VERIFY": "false",
     "CODEBUDDY_CLI_VERSION": "1.0.8",
     "CODEBUDDY_DEFAULT_USER_ID": "b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b",
+    "CODEBUDDY_REQUEST_TIMEOUT": 300,
+    "CODEBUDDY_CONNECT_TIMEOUT": 30,
 }
 
 # --- Core Functions ---
@@ -145,6 +147,12 @@ def get_cli_version() -> str:
 
 def get_default_user_id() -> str:
     return str(_get_config_value("CODEBUDDY_DEFAULT_USER_ID"))
+
+def get_request_timeout() -> float:
+    return float(_get_config_value("CODEBUDDY_REQUEST_TIMEOUT"))
+
+def get_connect_timeout() -> float:
+    return float(_get_config_value("CODEBUDDY_CONNECT_TIMEOUT"))
 
 # --- Public Setter for Hot-Reload ---
 

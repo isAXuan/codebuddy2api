@@ -11,11 +11,11 @@ from config import get_active_config, update_settings
 
 from .auth import authenticate
 from .dependencies import get_usage_stats
+from .http_client import rebuild_http_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# 中文标签映射
 SETTING_LABELS = {
     "CODEBUDDY_HOST": "服务主机地址",
     "CODEBUDDY_PORT": "服务端口",
@@ -28,14 +28,18 @@ SETTING_LABELS = {
     "CODEBUDDY_SSL_VERIFY": "SSL验证 (true/false，默认关闭)",
     "CODEBUDDY_CLI_VERSION": "CLI 版本号 (User-Agent 等头部使用)",
     "CODEBUDDY_DEFAULT_USER_ID": "默认 User-ID (请求头中使用)",
+    "CODEBUDDY_REQUEST_TIMEOUT": "请求超时时间 (秒)",
+    "CODEBUDDY_CONNECT_TIMEOUT": "连接超时时间 (秒)",
 }
+
+_HTTP_CLIENT_REBUILD_KEYS = {"CODEBUDDY_SSL_VERIFY", "CODEBUDDY_REQUEST_TIMEOUT", "CODEBUDDY_CONNECT_TIMEOUT"}
 
 class Settings(BaseModel):
     settings: Dict[str, Any]
 
 @router.get("/settings", summary="Get all current active settings and labels")
 async def get_settings(_token: str = Depends(authenticate)):
-    """Returns the current config and their Chinese labels."""
+    """Returns the current config and their labels."""
     try:
         return {
             "settings": get_active_config(),
@@ -49,7 +53,12 @@ async def get_settings(_token: str = Depends(authenticate)):
 async def save_settings(new_settings: Settings, _token: str = Depends(authenticate)):
     """Saves settings to config.json and hot-reloads them into memory."""
     try:
+        changed_keys = set(new_settings.settings.keys())
         update_settings(new_settings.settings)
+
+        if changed_keys & _HTTP_CLIENT_REBUILD_KEYS:
+            await rebuild_http_client()
+
         return {"message": "Settings saved and hot-reloaded successfully!"}
     except Exception as e:
         logger.error(f"Error saving settings: {e}")
