@@ -97,7 +97,17 @@ python -c "import src.core; import src.domain; print('ok')"  # 应 ok（空包�
    grep -rn "from config\|import config" src/ tests/ web.py
    ```
 
-   涉及：约 10 个文件（`src/auth.py`、`src/settings_router.py`、`src/http_client.py`、`src/codebuddy_api_client.py`、`src/codebuddy_auth_router.py`、`src/stream_handler.py`、`src/codebuddy_router.py`、`src/codebuddy_token_manager.py`、`web.py`、`tests/test_config.py`）
+   涉及：**10 个文件**（已通过 `grep -rn "from config\|import config" src/ tests/ web.py 2>/dev/null` 验证）：
+   - `src/auth.py:7`
+   - `src/codebuddy_api_client.py:9`
+   - `src/codebuddy_auth_router.py:17`
+   - `src/codebuddy_router.py:10`
+   - `src/codebuddy_token_manager.py:11`
+   - `src/http_client.py:6`
+   - `src/settings_router.py:9`
+   - `src/stream_handler.py:11`
+   - `web.py:10`
+   - `tests/test_config.py:5`
 
 4. 在根目录放一个**兼容 shim**（保留 1-2 周）：
 
@@ -295,18 +305,26 @@ curl -I http://localhost:8111/admin
 
 1. **迁移 prompts/ 子目录**（评审发现遗漏）：
    - `git mv src/prompts src/services/prompts`
-   - 更新 `src/request_processor.py:14` 的相对路径 `Path(__file__).parent / "prompts" / ...` → `Path(__file__).parent / "prompts" / ...`（**保持不变**——合并后会变成 `src/services/request_prep.py`，路径 `Path(__file__).parent / "prompts"` 仍指向 `src/services/prompts`，正确）
-2. 创建 `src/services/chat_service.py`
-3. 从 `request_processor.py` 提取：
-   - `RequestProcessor.parse_and_validate_request` → `ChatService._parse_request`
-   - `RequestProcessor.prepare_payload` → `ChatService._prepare_payload`
-   - `CredentialManager.get_valid_credential` → `ChatService._select_credential`
-4. 从 `stream_handler.py` 提取：
-   - `CodeBuddyStreamService.handle_stream_response` → `ChatService.handle_streaming_chat`
-   - `CodeBuddyStreamService.handle_non_stream_response` → `ChatService.handle_blocking_chat`
+   - 提示：合并后 prompts 路径仍然正确（`Path(__file__).parent / "prompts"` 在 `src/services/` 下指向 `src/services/prompts`）——前提是 prompts/ 也迁到 `src/services/prompts/`
+2. **预检查**（开始合并前必跑）：
+   ```bash
+   grep -n "^def \|^async def " src/request_processor.py   # 应见 5 个（_load_simplified_claude_system_prompt / _replace_billing_header_system_prompt / RequestProcessor.parse_and_validate_request / RequestProcessor.prepare_payload / CredentialManager.get_valid_credential）
+   grep -n "^    def \|^    async def " src/stream_handler.py   # 应见 4 个（__init__ / handle_stream_response / handle_non_stream_response / 内部辅助）
+   ```
+3. 创建 `src/services/chat_service.py`
+4. 从 `request_processor.py` 提取（**完整列表，5 个方法不能漏**）：
+   - `_load_simplified_claude_system_prompt` (L22) → 模块级 helper（保留在 chat_service.py 顶部）
+   - `_replace_billing_header_system_prompt` (L26) → `_replace_billing_header` 私有方法
+   - `RequestProcessor.parse_and_validate_request` (L50) → `ChatService._parse_request`
+   - `RequestProcessor.prepare_payload` (L59) → `ChatService._prepare_payload`
+   - `CredentialManager.get_valid_credential` (L82) → `ChatService._select_credential`
+5. 从 `stream_handler.py` 提取：
+   - `CodeBuddyStreamService.__init__` (L178) → 拆为两个：`_connection_manager` 移到 `services/sse_stream.py` 顶层（模块级单例），`StreamResponseAggregator` 移入方法内（per-request）
+   - `CodeBuddyStreamService.handle_stream_response` (L194) → `ChatService._handle_streaming`
+   - `CodeBuddyStreamService.handle_non_stream_response` → `ChatService._handle_blocking`
    - **`StreamResponseAggregator` 不放 `ChatService.__init__`，在 `_handle_*` 方法内 `__init__`**（per-request 状态——见 [03-key-splits.md §3.0](03-key-splits.md)）
-5. 在 `api/deps.py` 加 `get_chat_service(...)` 复合依赖
-6. 更新 `api/routers/codebuddy_openai.py`：
+6. 在 `api/deps.py` 加 `get_chat_service(...)` 复合依赖
+7. 更新 `api/routers/codebuddy_openai.py`：
    ```python
    @router.post("/v1/chat/completions")
    async def chat_completions(
@@ -316,8 +334,8 @@ curl -I http://localhost:8111/admin
    ):
        return await chat.handle_chat(await request.json(), ConversationIds.from_request(request))
    ```
-6. 删除 `src/stream_handler.py` 和 `src/request_processor.py`
-7. 跑全套验证 + **流式 + 非流式双重冒烟**（最容易出 bug 的地方）
+8. 删除 `src/stream_handler.py` 和 `src/request_processor.py`
+9. 跑全套验证 + **流式 + 非流式双重冒烟**（最容易出 bug 的地方）
 
 **commit**：`refactor(structure): step 6 - merge stream_handler and request_processor into chat_service`
 
