@@ -1,413 +1,82 @@
 """
-CodeBuddy API Router - 兼容CodeBuddy官方API格式
-重构版本 - 优化了代码结构、错误处理和资源管理
+CodeBuddy API Router - OpenAI-compatible proxy endpoints
 """
-import json
 import time
-import uuid
-import asyncio
 import logging
 from typing import Optional, Dict, Any, List
 
-import httpx
 from fastapi import APIRouter, HTTPException, Depends, Request, Header
-from fastapi.responses import StreamingResponse
 
 from .auth import authenticate
 from .codebuddy_api_client import codebuddy_api_client
 from .codebuddy_token_manager import codebuddy_token_manager
 from .usage_stats_manager import usage_stats_manager
 from .keyword_replacer import apply_keyword_replacement_to_system_message
-from .http_client import get_http_client
-from .sse_utils import (
-    SSE_HEADERS,
-    format_sse_error,
-    parse_sse_line,
-    validate_and_fix_tool_call_args,
-    OpenAICompatibilityConverter,
-)
+from .stream_handler import CodeBuddyStreamService
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-def get_codebuddy_api_url() -> str:
-    from config import get_codebuddy_api_endpoint
-    return f"{get_codebuddy_api_endpoint()}/v2/chat/completions"
 
 def get_available_models_list() -> List[str]:
     from config import get_available_models
     return get_available_models()
 
-class SSEConnectionManager:
-    """SSE 连接管理器，包含重连逻辑"""
-    
-    def __init__(self, max_retries: int = 3, retry_delay: float = 1.0):
-        self.max_retries = max_retries
-        self.retry_delay = retry_delay
-    
-    async def stream_with_retry(self, stream_func, *args, **kwargs):
-        """带重连的流式处理"""
-        for attempt in range(self.max_retries + 1):
-            try:
-                async for chunk in stream_func(*args, **kwargs):
-                    yield chunk
-                break  # 成功完成，退出重试循环
-            except (httpx.TimeoutException, httpx.NetworkError) as e:
-                if attempt < self.max_retries:
-                    wait_time = self.retry_delay * (2 ** attempt)  # 指数退避: 1s, 2s, 4s
-                    logger.warning(f"连接失败，{wait_time}秒后重试 (第{attempt + 1}次): {e}")
-                    yield format_sse_error(f"Connection lost, retrying in {wait_time}s... (attempt {attempt + 1})", "connection_retry")
-                    await asyncio.sleep(wait_time)
-                    continue
-                else:
-                    logger.error(f"重连失败，已达到最大重试次数: {e}")
-                    yield format_sse_error(f"Connection failed after {self.max_retries} retries: {str(e)}", "connection_failed")
-                    raise
-            except Exception as e:
-                # 其他异常不重试，直接抛出
-                logger.error(f"流式处理异常: {e}")
-                yield format_sse_error(f"Stream error: {str(e)}", "stream_error")
-                raise
-
-class StreamResponseAggregator:
-    """流式响应聚合器 - 修复多工具调用问题：使用工具调用ID作为键"""
-    
-    def __init__(self):
-        self.data = {
-            "id": None,
-            "model": None,
-            "content": "",
-            "tool_calls": [],
-            "finish_reason": None,
-            "usage": None,
-            "system_fingerprint": None
-        }
-        # 🔑 关键：使用工具调用ID作为键，因为index都是0会覆盖
-        self.tool_call_map = {}  # key: tool_call_id, value: tool_call_data
-        self.tool_call_order = []  # 保持工具调用的接收顺序
-        self.current_tool_id = None  # 当前正在处理的工具调用ID
-    
-    def process_chunk(self, obj: Dict[str, Any]):
-        """处理单个响应块"""
-        # 聚合基本信息
-        self.data["id"] = self.data["id"] or obj.get('id')
-        self.data["model"] = self.data["model"] or obj.get('model')
-        self.data["system_fingerprint"] = obj.get('system_fingerprint') or self.data["system_fingerprint"]
-        
-        if obj.get('usage'):
-            self.data["usage"] = obj.get('usage')
-        
-        choices = obj.get('choices', [])
-        if not choices:
-            return
-        
-        choice = choices[0]
-        if choice.get('finish_reason'):
-            self.data["finish_reason"] = choice.get('finish_reason')
-        
-        delta = choice.get('delta', {})
-        
-        # 聚合内容
-        if delta.get('content'):
-            self.data["content"] += delta.get('content')
-        
-        # 处理工具调用
-        if delta.get('tool_calls'):
-            self._process_tool_calls(delta.get('tool_calls'))
-    
-    def _process_tool_calls(self, tool_calls: List[Dict[str, Any]]):
-        """处理工具调用 - 修复版：使用工具调用ID，正确处理分块传输"""
-        for tc in tool_calls:
-            tool_id = tc.get('id')
-            
-            # 如果有ID，这是一个新的工具调用
-            if tool_id:
-                # 新工具调用
-                if tool_id not in self.tool_call_map:
-                    self.tool_call_map[tool_id] = {
-                        'id': tool_id,
-                        'type': tc.get('type', 'function'),
-                        'function': {
-                            'name': '',
-                            'arguments': ''
-                        }
-                    }
-                    self.tool_call_order.append(tool_id)
-                    self.current_tool_id = tool_id
-                    logger.info(f"🔧 新工具调用: {tool_id}")
-                else:
-                    # 更新当前工具调用ID
-                    self.current_tool_id = tool_id
-                
-                # 更新工具调用信息
-                if tc.get('type'):
-                    self.tool_call_map[tool_id]['type'] = tc.get('type')
-                
-                func = tc.get('function', {})
-                if func.get('name'):
-                    self.tool_call_map[tool_id]['function']['name'] = func.get('name')
-                if func.get('arguments'):
-                    self.tool_call_map[tool_id]['function']['arguments'] += func.get('arguments')
-            
-            # 如果没有ID，但有当前工具调用ID，这是增量数据
-            elif self.current_tool_id and self.current_tool_id in self.tool_call_map:
-                func = tc.get('function', {})
-                if func.get('name'):
-                    self.tool_call_map[self.current_tool_id]['function']['name'] = func.get('name')
-                if func.get('arguments'):
-                    self.tool_call_map[self.current_tool_id]['function']['arguments'] += func.get('arguments')
-            
-            else:
-                # 没有ID且没有当前工具调用，跳过
-                logger.warning("⚠️ 工具调用缺少ID且无当前工具调用上下文，跳过处理")
-    
-    def finalize(self) -> Dict[str, Any]:
-        """完成聚合并返回最终响应"""
-        # 按接收顺序构建工具调用列表
-        if self.tool_call_map:
-            self.data["tool_calls"] = []
-            for tool_id in self.tool_call_order:
-                if tool_id in self.tool_call_map:
-                    tc = self.tool_call_map[tool_id]
-                    # 验证和修复工具调用参数
-                    tc['function']['arguments'] = validate_and_fix_tool_call_args(
-                        tc['function']['arguments']
-                    )
-                    self.data["tool_calls"].append(tc)
-                    logger.info(f"📋 工具调用: {tool_id} - {tc['function']['name']}")
-            
-            logger.info(f"✅ 成功聚合 {len(self.data['tool_calls'])} 个工具调用")
-        
-        # 构建最终响应
-        final_message = {"role": "assistant", "content": self.data["content"]}
-        if self.data["tool_calls"]:
-            final_message["tool_calls"] = self.data["tool_calls"]
-        
-        finish_reason = "tool_calls" if self.data["tool_calls"] else (self.data["finish_reason"] or "stop")
-        
-        final_response = {
-            "id": self.data["id"] or str(uuid.uuid4()),
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": self.data["model"] or "unknown",
-            "choices": [
-                {
-                    "index": 0,
-                    "message": final_message,
-                    "finish_reason": finish_reason,
-                    "logprobs": None
-                }
-            ]
-        }
-        
-        if self.data["usage"]:
-            final_response["usage"] = self.data["usage"]
-        if self.data["system_fingerprint"]:
-            final_response["system_fingerprint"] = self.data["system_fingerprint"]
-        
-        return final_response
-
-class CodeBuddyStreamService:
-    """CodeBuddy 流式服务类 - 职责分离，使用连接池优化"""
-    
-    def __init__(self):
-        self.connection_manager = SSEConnectionManager(max_retries=3, retry_delay=1.0)
-    
-    def _handle_api_error(self, status_code: int, error_msg: str) -> None:
-        """统一的API错误处理 - 直接抛出异常"""
-        logger.error(f"CodeBuddy API错误: {status_code} - {error_msg}")
-        
-        if status_code == 401:
-            raise HTTPException(status_code=401, detail="CodeBuddy API authentication failed")
-        elif status_code == 429:
-            raise HTTPException(status_code=429, detail="CodeBuddy API rate limit exceeded")
-        elif status_code >= 500:
-            raise HTTPException(status_code=502, detail="CodeBuddy API server error")
-        else:
-            raise HTTPException(status_code=status_code, detail=f"CodeBuddy API error: {error_msg}")
-    
-    async def handle_stream_response(self, payload: Dict[str, Any], headers: Dict[str, str]) -> StreamingResponse:
-        """处理流式响应 - 使用OpenAI兼容性转换器修复格式问题"""
-        async def stream_core():
-            client = await get_http_client()
-            async with client.stream("POST", get_codebuddy_api_url(), json=payload, headers=headers) as response:
-                if response.status_code != 200:
-                    error_text = await response.aread()
-                    error_msg = error_text.decode('utf-8', errors='ignore')
-                    yield format_sse_error(f"CodeBuddy API error: {response.status_code} - {error_msg}", "api_error")
-                    return
-                
-                buffer = ""
-                tool_call_index_map = {}  # 用于跟踪工具调用ID到index的映射
-                
-                
-                async for chunk in response.aiter_text(chunk_size=8192):
-                    if not chunk:
-                        continue
-                    
-                    buffer += chunk
-                    
-                    # 处理完整的SSE行
-                    while '\n' in buffer:
-                        line, buffer = buffer.split('\n', 1)
-                        
-                        # 跳过空行和注释行
-                        if not line.strip() or line.startswith(':'):
-                            continue
-                        
-                        # 检查是否结束
-                        if '[DONE]' in line:
-                            yield "data: [DONE]\n\n"
-                            return
-                        
-                        # 解析SSE数据
-                        chunk_data = parse_sse_line(line)
-                        if chunk_data:
-                            # 🔑 关键修改：使用OpenAI兼容性转换器
-                            converted_chunk = OpenAICompatibilityConverter.convert_sse_chunk_to_openai_format(
-                                chunk_data, tool_call_index_map
-                            )
-                            
-                            # 确保每个数据块都有id和created字段
-                            if 'id' not in converted_chunk:
-                                converted_chunk['id'] = str(uuid.uuid4())
-                            if 'created' not in converted_chunk:
-                                converted_chunk['created'] = int(time.time())
-                            
-                            # 重新格式化为SSE格式并发送
-                            converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
-                            yield converted_line
-                        else:
-                            # 非数据行直接转发
-                            yield line + '\n'
-                
-                # 处理缓冲区中剩余的数据
-                if buffer.strip():
-                    chunk_data = parse_sse_line(buffer.strip())
-                    if chunk_data:
-                        converted_chunk = OpenAICompatibilityConverter.convert_sse_chunk_to_openai_format(
-                            chunk_data, tool_call_index_map
-                        )
-                        # 确保每个数据块都有id和created字段
-                        if 'id' not in converted_chunk:
-                            converted_chunk['id'] = str(uuid.uuid4())
-                        if 'created' not in converted_chunk:
-                            converted_chunk['created'] = int(time.time())
-
-                        converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
-                        yield converted_line
-                    else:
-                        yield buffer + '\n'
-        
-        async def stream_with_retry():
-            async for chunk in self.connection_manager.stream_with_retry(stream_core):
-                yield chunk
-        
-        return StreamingResponse(stream_with_retry(), media_type="text/event-stream", headers=SSE_HEADERS)
-    
-    async def handle_non_stream_response(self, payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
-        """处理非流式响应 - 使用修复后的聚合器，支持多工具调用"""
-        try:
-            client = await get_http_client()
-            response = await client.post(get_codebuddy_api_url(), json=payload, headers=headers)
-            
-            if response.status_code != 200:
-                error_msg = response.text
-                self._handle_api_error(response.status_code, error_msg)
-            
-            aggregator = StreamResponseAggregator()
-            buffer = ""
-            
-            async for chunk in response.aiter_text():
-                if not chunk:
-                    continue
-                buffer += chunk
-                while '\n' in buffer:
-                    line, buffer = buffer.split('\n', 1)
-                    obj = parse_sse_line(line)
-                    if obj:
-                        aggregator.process_chunk(obj)
-            
-            if buffer.strip():
-                obj = parse_sse_line(buffer.strip())
-                if obj:
-                    aggregator.process_chunk(obj)
-            
-            return aggregator.finalize()
-            
-        except httpx.TimeoutException:
-            logger.error("CodeBuddy API 超时")
-            raise HTTPException(status_code=504, detail="CodeBuddy API timeout")
-        except httpx.NetworkError as e:
-            logger.error(f"网络错误: {e}")
-            raise HTTPException(status_code=502, detail=f"Network error: {str(e)}")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"请求异常: {e}")
-            raise HTTPException(status_code=500, detail=f"Request error: {str(e)}")
 
 class RequestProcessor:
-    """请求预处理器 - 线程安全的请求处理"""
-    
     @staticmethod
     def prepare_payload(request_body: Dict[str, Any]) -> Dict[str, Any]:
-        """准备请求载荷"""
         payload = request_body.copy()
-        payload["stream"] = True  # CodeBuddy 只支持流式请求
-        
-        # 处理消息长度要求：CodeBuddy要求至少2条消息
+        payload["stream"] = True
+
         messages = payload.get("messages", [])
         if len(messages) == 1 and messages[0].get("role") == "user":
             system_msg = {"role": "system", "content": "You are a helpful assistant."}
             payload["messages"] = [system_msg] + messages
-        
-        # 应用关键词替换
+
         for msg in payload.get("messages", []):
             if msg.get("role") == "system":
                 msg["content"] = apply_keyword_replacement_to_system_message(msg.get("content"))
-        
+
         return payload
-    
+
     @staticmethod
     def validate_request(request_body: Dict[str, Any]) -> None:
-        """验证请求参数"""
         if not isinstance(request_body, dict):
             raise HTTPException(status_code=400, detail="Request body must be a JSON object")
-        
+
         messages = request_body.get("messages")
         if not messages or not isinstance(messages, list):
             raise HTTPException(status_code=400, detail="Messages field is required and must be an array")
-        
+
         if not messages:
             raise HTTPException(status_code=400, detail="At least one message is required")
-        
-        # 验证消息格式
+
         for i, msg in enumerate(messages):
             if not isinstance(msg, dict):
                 raise HTTPException(status_code=400, detail=f"Message {i} must be an object")
             if "role" not in msg or "content" not in msg:
                 raise HTTPException(status_code=400, detail=f"Message {i} must have 'role' and 'content' fields")
 
+
 class CredentialManager:
-    """凭证管理器 - 线程安全的凭证获取"""
-    
     @staticmethod
     def get_valid_credential() -> Dict[str, Any]:
-        """获取有效凭证，包含错误处理"""
         try:
             credential = codebuddy_token_manager.get_next_credential()
             if not credential:
-                raise HTTPException(status_code=401, detail="没有可用的CodeBuddy凭证")
-            
+                raise HTTPException(status_code=401, detail="No available CodeBuddy credentials")
+
             bearer_token = credential.get('bearer_token')
             if not bearer_token:
-                raise HTTPException(status_code=401, detail="无效的CodeBuddy凭证")
-            
+                raise HTTPException(status_code=401, detail="Invalid CodeBuddy credential")
+
             return credential
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"获取凭证失败: {e}")
-            raise HTTPException(status_code=401, detail="凭证获取失败")
+            raise HTTPException(status_code=401, detail="Credential retrieval failed")
+
 
 # --- API Endpoints ---
 
