@@ -178,9 +178,10 @@ class CodeBuddyAPIClient:
     ) -> Dict[str, str]:
         from urllib.parse import urlparse
 
-        from config import get_codebuddy_api_endpoint
+        from config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
         endpoint = get_codebuddy_api_endpoint()
         host = urlparse(endpoint).hostname or endpoint
+        version = get_cli_version()
         headers = {
             'Host': host,
             'Accept': 'application/json',
@@ -200,12 +201,12 @@ class CodeBuddyAPIClient:
             'X-Agent-Intent': 'craft',
             'X-IDE-Type': 'CLI',
             'X-IDE-Name': 'CLI',
-            'X-IDE-Version': '1.0.7',
+            'X-IDE-Version': version,
             'Authorization': f'Bearer {bearer_token}',
             'X-Domain': host,
-            'User-Agent': 'CLI/1.0.7 CodeBuddy/1.0.7',
+            'User-Agent': f'CLI/{version} CodeBuddy/{version}',
             'X-Product': 'SaaS',
-            'X-User-Id': user_id or 'b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b'
+            'X-User-Id': user_id or get_default_user_id()
         }
         return headers
 

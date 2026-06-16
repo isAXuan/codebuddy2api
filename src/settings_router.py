@@ -25,7 +25,9 @@ SETTING_LABELS = {
     "CODEBUDDY_LOG_LEVEL": "日志级别",
     "CODEBUDDY_MODELS": "可用模型列表 (逗号分隔)",
     "CODEBUDDY_ROTATION_COUNT": "凭证轮换频率 (N次请求/凭证，设为0关闭轮换)",
-    "CODEBUDDY_SSL_VERIFY": "SSL验证 (true/false，默认关闭)"
+    "CODEBUDDY_SSL_VERIFY": "SSL验证 (true/false，默认关闭)",
+    "CODEBUDDY_CLI_VERSION": "CLI 版本号 (User-Agent 等头部使用)",
+    "CODEBUDDY_DEFAULT_USER_ID": "默认 User-ID (请求头中使用)",
 }
 
 class Settings(BaseModel):

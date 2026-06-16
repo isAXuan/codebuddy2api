@@ -31,7 +31,9 @@ _DEFAULT_CONFIG = {
         "gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat"
     ),
     "CODEBUDDY_ROTATION_COUNT": 1,
-    "CODEBUDDY_SSL_VERIFY": "false"
+    "CODEBUDDY_SSL_VERIFY": "false",
+    "CODEBUDDY_CLI_VERSION": "1.0.8",
+    "CODEBUDDY_DEFAULT_USER_ID": "b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b",
 }
 
 # --- Core Functions ---
@@ -137,6 +139,12 @@ def get_rotation_count() -> int:
 
 def get_ssl_verify() -> bool:
     return str(_get_config_value("CODEBUDDY_SSL_VERIFY")).lower() == "true"
+
+def get_cli_version() -> str:
+    return str(_get_config_value("CODEBUDDY_CLI_VERSION"))
+
+def get_default_user_id() -> str:
+    return str(_get_config_value("CODEBUDDY_DEFAULT_USER_ID"))
 
 # --- Public Setter for Hot-Reload ---
 

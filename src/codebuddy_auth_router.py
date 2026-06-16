@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
-from config import get_codebuddy_api_endpoint, get_server_password
+from config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ def generate_auth_state() -> str:
 def get_auth_start_headers() -> Dict[str, str]:
     request_id = str(uuid.uuid4()).replace('-', '')
     host = _get_host()
+    version = get_cli_version()
     return {
         'Host': host,
         'Accept': 'application/json, text/plain, */*',
@@ -65,7 +66,7 @@ def get_auth_start_headers() -> Dict[str, str]:
         'X-No-User-Id': 'true',
         'X-No-Enterprise-Id': 'true',
         'X-No-Department-Info': 'true',
-        'User-Agent': 'CLI/1.0.8 CodeBuddy/1.0.8',
+        'User-Agent': f'CLI/{version} CodeBuddy/{version}',
         'X-Product': 'SaaS',
         'X-Request-ID': request_id,
     }
@@ -74,6 +75,7 @@ def get_auth_poll_headers() -> Dict[str, str]:
     request_id = str(uuid.uuid4()).replace('-', '')
     span_id = secrets.token_hex(8)
     host = _get_host()
+    version = get_cli_version()
     return {
         'Host': host,
         'Accept': 'application/json, text/plain, */*',
@@ -92,7 +94,7 @@ def get_auth_poll_headers() -> Dict[str, str]:
         'X-No-Enterprise-Id': 'true',
         'X-No-Department-Info': 'true',
         'X-Domain': host,
-        'User-Agent': 'CLI/1.0.8 CodeBuddy/1.0.8',
+        'User-Agent': f'CLI/{version} CodeBuddy/{version}',
         'X-Product': 'SaaS',
     }
 
