@@ -8,8 +8,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.anthropic_router import router as anthropic_router
+from src.api.routers.codebuddy_openai import router as codebuddy_router
 from src.codebuddy_auth_router import router as codebuddy_auth_router
-from src.codebuddy_router import router as codebuddy_router
 from src.core.config import get_server_host, get_server_port
 from src.core.http_client import lifecycle_manager
 from src.core.logging import logger
