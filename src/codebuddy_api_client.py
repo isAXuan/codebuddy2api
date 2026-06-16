@@ -7,6 +7,8 @@ import secrets
 import uuid
 from typing import Dict, List, Optional
 
+from config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
+
 logger = logging.getLogger(__name__)
 
 
@@ -14,7 +16,6 @@ class CodeBuddyAPIClient:
     """CodeBuddy API客户端"""
 
     def __init__(self):
-        from config import get_codebuddy_api_endpoint
         self.base_url = get_codebuddy_api_endpoint()
         self.api_endpoint = self.base_url  # 直接使用base_url，不需要plugin前缀
 
@@ -178,7 +179,6 @@ class CodeBuddyAPIClient:
     ) -> Dict[str, str]:
         from urllib.parse import urlparse
 
-        from config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
         endpoint = get_codebuddy_api_endpoint()
         host = urlparse(endpoint).hostname or endpoint
         version = get_cli_version()

@@ -8,6 +8,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
+from config import get_codebuddy_creds_dir, get_rotation_count
+
 logger = logging.getLogger(__name__)
 
 
@@ -16,7 +18,6 @@ class CodeBuddyTokenManager:
 
     def __init__(self, creds_dir=None, usage_stats=None):
         if creds_dir is None:
-            from config import get_codebuddy_creds_dir
             creds_dir = get_codebuddy_creds_dir()
 
         self.creds_dir = os.path.join(os.path.dirname(__file__), '..', creds_dir)
@@ -156,8 +157,6 @@ class CodeBuddyTokenManager:
 
     def get_next_credential(self) -> Optional[Dict]:
         """获取下一个可用的凭证，根据轮换策略，并检查过期状态"""
-        from config import get_rotation_count
-
         if not self.credentials:
             return None
 
@@ -399,8 +398,6 @@ class CodeBuddyTokenManager:
 
     def get_current_credential_info(self) -> Dict:
         """获取当前使用的凭证信息"""
-        from config import get_rotation_count
-
         if not self.credentials:
             return {"status": "no_credentials"}
 

@@ -7,6 +7,8 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
+from config import get_available_models as _get_available_models
+
 from .auth import authenticate
 from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
@@ -20,8 +22,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 def get_available_models_list() -> List[str]:
-    from config import get_available_models
-    return get_available_models()
+    return _get_available_models()
 
 
 # --- API Endpoints ---

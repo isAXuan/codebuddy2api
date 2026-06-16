@@ -9,6 +9,8 @@ import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from config import get_codebuddy_api_endpoint
+
 from .http_client import get_http_client
 from .sse_utils import (
     SSE_HEADERS,
@@ -22,7 +24,6 @@ logger = logging.getLogger(__name__)
 
 
 def get_codebuddy_api_url() -> str:
-    from config import get_codebuddy_api_endpoint
     return f"{get_codebuddy_api_endpoint()}/v2/chat/completions"
 
 

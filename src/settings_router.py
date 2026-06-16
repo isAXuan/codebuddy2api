@@ -50,13 +50,13 @@ async def save_settings(new_settings: Settings, _token: str = Depends(authentica
     """Saves settings to config.json and hot-reloads them into memory."""
     try:
         update_settings(new_settings.settings)
-        return {"message": "设置已保存并成功热加载！"}
+        return {"message": "Settings saved and hot-reloaded successfully!"}
     except Exception as e:
         logger.error(f"Error saving settings: {e}")
         raise HTTPException(status_code=500, detail="Failed to save settings file.")
 
 @router.get("/stats", summary="Get usage statistics")
-async def get_usage_stats(
+async def get_usage_stats_endpoint(
     _token: str = Depends(authenticate),
     usage_stats=Depends(get_usage_stats),
 ):
