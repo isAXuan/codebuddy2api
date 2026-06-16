@@ -114,6 +114,5 @@ if __name__ == "__main__":
     config.accesslog = None
     config.errorlog = "-"
     config.loglevel = "INFO"
-    config.use_colors = True
 
-    asyncio.run(serve(app, config))
+    asyncio.run(serve(app, config))  # type: ignore[arg-type]
