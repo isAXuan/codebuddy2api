@@ -277,6 +277,7 @@ class CodeBuddyTokenManager:
                 'scope': data.get('scope'),
                 'domain': data.get('domain'),
                 'has_refresh_token': bool(data.get('refresh_token')),
+                'has_token': bool(data.get('bearer_token')),
                 'session_state': data.get('session_state'),
                 'file_path': cred['file_path']
             }

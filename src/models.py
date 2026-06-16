@@ -50,11 +50,3 @@ class Model(BaseModel):
 class ModelList(BaseModel):
     object: str = "list"
     data: List[Model]
-
-
-class CredentialInfo(BaseModel):
-    """凭证信息"""
-    index: int
-    user_id: str
-    created_at: int
-    has_token: bool
