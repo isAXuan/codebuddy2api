@@ -2,6 +2,8 @@
 关键词替换工具模块 - 统一处理关键词替换逻辑
 防止CodeBuddy检测到竞争对手关键词
 """
+from typing import Any, Union
+
 from .logger import logger
 
 
@@ -41,7 +43,7 @@ def apply_keyword_replacement(text: str) -> str:
     return text
 
 
-def apply_keyword_replacement_to_system_message(content) -> str:
+def apply_keyword_replacement_to_system_message(content: Any) -> Union[str, list]:
     """
     专门用于处理系统消息的关键词替换
     支持字符串和复杂结构的content

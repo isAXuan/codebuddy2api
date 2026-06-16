@@ -431,7 +431,7 @@ async def poll_for_token(
         }, status_code=400)
 
 @router.get("/auth/callback", summary="OAuth2 callback endpoint")
-async def oauth_callback(code: str = None, state: str = None, error: str = None):
+async def oauth_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
     """OAuth2回调端点"""
     if error:
         return JSONResponse(

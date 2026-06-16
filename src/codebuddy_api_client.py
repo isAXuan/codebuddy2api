@@ -166,7 +166,7 @@ class CodeBuddyAPIClient:
     def generate_codebuddy_headers(
         self,
         bearer_token: str,
-        user_id: str = None,
+        user_id: Optional[str] = None,
         conversation_id: Optional[str] = None,
         conversation_request_id: Optional[str] = None,
         conversation_message_id: Optional[str] = None,

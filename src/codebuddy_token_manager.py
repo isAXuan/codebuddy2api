@@ -11,23 +11,24 @@ from typing import Any, Dict, List, Optional
 from config import get_codebuddy_creds_dir, get_rotation_count
 
 from .logger import logger
+from .usage_stats_manager import UsageStatsManager
 
 
 class CodeBuddyTokenManager:
     """CodeBuddy Token Manager"""
 
-    def __init__(self, creds_dir=None, usage_stats=None):
+    def __init__(self, creds_dir=None, usage_stats: Optional[UsageStatsManager] = None):
         if creds_dir is None:
             creds_dir = get_codebuddy_creds_dir()
 
         self.creds_dir = os.path.join(os.path.dirname(__file__), '..', creds_dir)
         self.state_file = os.path.join(self.creds_dir, 'manager_state.json')
-        self.credentials = []
+        self.credentials: List[Dict[str, Any]] = []
         self.current_index = 0
         self.usage_count = 0
         self.manual_selected_index = None
         self.auto_rotation_enabled = True
-        self._usage_stats = usage_stats
+        self._usage_stats: UsageStatsManager = usage_stats if usage_stats is not None else UsageStatsManager()
         self._lock = asyncio.Lock()
         self.load_all_tokens()
         self.load_state()
@@ -286,7 +287,7 @@ class CodeBuddyTokenManager:
 
         return credentials_info
 
-    def add_credential(self, bearer_token: str, user_id: str = None, filename: str = None) -> bool:
+    def add_credential(self, bearer_token: str, user_id: Optional[str] = None, filename: Optional[str] = None) -> bool:
         """添加新的凭证（简化版本，向后兼容）"""
         if not filename:
             filename = f"codebuddy_token_{len(self.credentials) + 1}.json"
@@ -302,7 +303,7 @@ class CodeBuddyTokenManager:
 
         return self.add_credential_with_data(credential_data, filename)
 
-    def add_credential_with_data(self, credential_data: Dict[str, Any], filename: str = None) -> bool:
+    def add_credential_with_data(self, credential_data: Dict[str, Any], filename: Optional[str] = None) -> bool:
         """添加新的凭证（完整数据版本）"""
         if not filename:
             user_id = credential_data.get('user_id', 'unknown')

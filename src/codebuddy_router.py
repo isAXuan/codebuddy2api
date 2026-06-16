@@ -2,7 +2,7 @@
 CodeBuddy API Router - OpenAI-compatible proxy endpoints
 """
 import time
-from typing import List, Optional
+from typing import List, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -27,7 +27,12 @@ from .usage_stats_manager import UsageStatsManager
 router = APIRouter()
 
 
-def _error_response(status_code: int, message: str, error_type: str = "server_error", code: str = None) -> JSONResponse:
+def _error_response(
+    status_code: int,
+    message: str,
+    error_type: str = "server_error",
+    code: Optional[str] = None,
+) -> JSONResponse:
     body = OpenAIErrorResponse(error=OpenAIError(message=message, type=error_type, code=code))
     return JSONResponse(status_code=status_code, content=body.model_dump(exclude_none=True))
 
@@ -61,8 +66,8 @@ async def chat_completions(
         credential = await CredentialManager.get_valid_credential(token_manager)
 
         headers = api_client.generate_codebuddy_headers(
-            bearer_token=credential.get('bearer_token'),
-            user_id=credential.get('user_id'),
+            bearer_token=cast(str, credential.get('bearer_token')),
+            user_id=cast(Optional[str], credential.get('user_id')),
             conversation_id=x_conversation_id,
             conversation_request_id=x_conversation_request_id,
             conversation_message_id=x_conversation_message_id,

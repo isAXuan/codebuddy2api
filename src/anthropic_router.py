@@ -5,7 +5,7 @@ Accepts Anthropic-format requests, proxies to CodeBuddy, returns Anthropic-forma
 """
 import json
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -209,8 +209,8 @@ async def create_message(
         credential = await CredentialManager.get_valid_credential(token_manager)
 
         headers = api_client.generate_codebuddy_headers(
-            bearer_token=credential.get('bearer_token'),
-            user_id=credential.get('user_id'),
+            bearer_token=cast(str, credential.get('bearer_token')),
+            user_id=cast(Optional[str], credential.get('user_id')),
         )
 
         payload = _prepare_codebuddy_payload(anthropic_body)

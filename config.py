@@ -10,7 +10,7 @@ Priority order:
 """
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, cast
 
 from src.logger import logger
 
@@ -163,9 +163,12 @@ def update_settings(new_settings: Dict[str, Any]):
             original_type = type(_DEFAULT_CONFIG.get(key, value))
             try:
                 if original_type is bool:
-                    typed_value = str(value).lower() in ('true', '1', 't', 'y', 'yes')
+                    typed_value: Any = str(value).lower() in ('true', '1', 't', 'y', 'yes')
+                elif original_type is type(None):
+                    typed_value = value
                 else:
-                    typed_value = original_type(value)
+                    caster = cast(Callable[[Any], Any], original_type)
+                    typed_value = caster(value)
                 _update_config_value(key, typed_value)
             except (ValueError, TypeError):
                 logger.warning(f"Could not cast new value for '{key}' to {original_type}. Using as string.")
