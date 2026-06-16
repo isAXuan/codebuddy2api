@@ -17,6 +17,21 @@ python web.py
 - [ ] 在 `pyproject.toml` 的 `[tool.setuptools.packages.find]` 中把 `packages` 显式列出（uv 项目可选，但建议）
 - [ ] 在 `pyproject.toml` 的 `[tool.ruff.lint.per-file-ignores]` 中为新文件加例外（迁移期）
 - [ ] 备份：确保 `git status` 干净，所有改动都从 master 拉新分支后开始
+- [ ] **添加测试覆盖**（评审发现现有覆盖不足，详见末尾"测试前置"）—— 步 5b / 步 6 之前必须完成
+
+### 测试前置清单
+
+评审发现以下高风险路径**零测试覆盖**，迁移前必须补上：
+
+| 模块 | 路径 | 应有测试数 | 优先级 |
+|---|---|---|---|
+| `CodeBuddyStreamService`（流式 / 非流式两条路径） | `tests/services/test_chat_service.py`（新） | ≥ 2（流式 + 非流式 mock） | 步 6 之前 |
+| `StreamResponseAggregator`（并发 tool_call_index_map） | `tests/services/test_chat_service.py` | ≥ 1（并发 2 个流式请求） | 步 6 之前 |
+| `codebuddy_auth_router` 业务（`start_codebuddy_auth` / `poll_codebuddy_auth_status` / JWT 解析） | `tests/services/test_auth_flow.py`（新） | ≥ 3（start / poll / JWT 边界） | 步 5b 之前 |
+| `CredentialManager.get_valid_credential` | `tests/providers/codebuddy/test_token_manager.py`（已有） | ≥ 1（轮换） | 步 4a 之前 |
+| 端到端 chat flow 集成 | `tests/api/test_chat_endpoint.py`（新） | ≥ 1（`/v1/chat/completions` 流式） | 步 6 之前 |
+
+> 这些测试**不**做行为变更，仅"挂住现状"——给后续迁移步骤提供回归网。
 
 ---
 
@@ -27,21 +42,65 @@ python web.py
 **操作**：
 
 ```bash
-mkdir -p src/core src/domain src/providers/codebuddy src/services src/api/routers
+mkdir -p src/core src/domain src/providers/codebuddy src/services src/api/routers src/services/prompts
 # 在每个新目录创建空 __init__.py
 touch src/core/__init__.py src/domain/__init__.py \
       src/providers/__init__.py src/providers/codebuddy/__init__.py \
-      src/services/__init__.py src/api/__init__.py src/api/routers/__init__.py
+      src/services/__init__.py src/services/prompts/__init__.py \
+      src/api/__init__.py src/api/routers/__init__.py
 ```
 
 **验证**：
 
 ```bash
-python -c "from src.core import logging; print('ok')"  # 应 ModuleNotFoundError（还没搬）
 python -c "import src.core; import src.domain; print('ok')"  # 应 ok（空包）
 ```
 
 **commit**：`refactor(structure): step 1 - create empty subpackage skeleton`
+
+---
+
+## 步 1.5：迁移 `config.py` → `src/core/config.py`（**必做**——原方案遗漏）
+
+**目标**：把根目录 `config.py`（184 行）迁移到 `src/core/config.py`。**这是步 2 的硬前置**。
+
+**为什么必做**：
+
+- `config.py:15` 写的是 `from src.logger import logger`
+- 步 2 把 `src/logger.py` 改成 `src/core/logging.py`——直接断 `config.py`
+- 当前"config.py 留在根目录"的判断**不成立**
+
+**操作**：
+
+1. `git mv config.py src/core/config.py`
+2. **不要**修改 `load_config()` 内的 import 语句（已经是相对路径 `from src.logger` / 改为 `from src.core.logging`）
+3. 更新所有 import `config` 的地方（grep 范围）：
+
+   ```bash
+   grep -rn "from config\|import config" src/ tests/ web.py
+   ```
+
+   涉及：约 10 个文件（`src/auth.py`、`src/settings_router.py`、`src/http_client.py`、`src/codebuddy_api_client.py`、`src/codebuddy_auth_router.py`、`src/stream_handler.py`、`src/codebuddy_router.py`、`src/codebuddy_token_manager.py`、`web.py`、`tests/test_config.py`）
+
+4. 在根目录放一个**兼容 shim**（保留 1-2 周）：
+
+   ```python
+   # config.py (root, shim)
+   """Backward-compatible shim. Re-exports from src.core.config."""
+   from src.core.config import *  # noqa: F401, F403
+   ```
+
+   这样如果有外部脚本（如 CI 工具）`import config` 还能继续工作。
+
+**验证**：
+
+```bash
+python -c "from src.core.config import load_config; load_config()"
+python -c "from config import get_server_port; print(get_server_port())"  # shim 应工作
+ruff check . && mypy src/ && pytest
+```
+
+**commit**：`refactor(structure): step 1.5 - move config.py to src/core/config`
 
 ---
 
@@ -133,19 +192,23 @@ python web.py
 
 ### 步 4b：搬迁 router 文件
 
-1. `git mv src/codebuddy_router.py src/api/routers/openai.py`
-2. 更新所有 `from src.codebuddy_router` → `from src.api.routers.openai` 的 import
-3. `web.py` 改为 `from src.api.routers.openai import router as openai_router`
-4. 跑全套验证
+1. `git mv src/codebuddy_router.py src/api/routers/codebuddy_openai.py`（**改名**——见 [02-renames.md §1](02-renames.md)）
+2. 更新所有 `from src.codebuddy_router` → `from src.api.routers.codebuddy_openai` 的 import
+3. `web.py` 改为 `from src.api.routers.codebuddy_openai import router as openai_router`
+4. **frontend 路径调整**（评审发现）：
+   - `src/frontend_router.py`（即 `src/api/routers/frontend.py`）当前用 `os.path.dirname(__file__) + "/../frontend/admin.html"`
+   - 文件在 `src/api/routers/` 下后，原 `../frontend` 仍然正确（`src/api/routers/../frontend` = `src/api/frontend`，**错**！）
+   - 修正为 `Path(__file__).parents[2] / "frontend" / "admin.html"`（`src/api/routers/frontend.py` → `src/api/routers/..` = `src/api/` → `..` = `src/` → `..` = 项目根 → `/frontend/admin.html`）
+5. 跑全套验证
 
 **涉及 import 的文件**：基本是 `src/` 下所有用到 CodeBuddy 模块的文件，外加 `web.py` 和 `tests/`。
 
 **验证**：
 
 ```bash
-grep -rn "from src\.codebuddy" src/ tests/ web.py  # 应只剩 src/api/routers/openai.py 内部自引用（已搬走）
-# 更准确：
 grep -rn "from src\.codebuddy" src/ tests/ web.py | grep -v "src/providers/codebuddy\|src/api/routers"  # 应 0
+# frontend 路径正确
+python -c "from pathlib import Path; from src.api.routers.frontend import FRONTEND_HTML_PATH; assert FRONTEND_HTML_PATH.exists()"
 ruff check . && mypy src/ && pytest
 python web.py
 # 手动冒烟
@@ -153,12 +216,14 @@ curl -X POST http://localhost:8111/codebuddy/v1/chat/completions \
   -H "Authorization: Bearer $CODEBUDDY_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"stream":false}'
+# 静态文件冒烟
+curl -I http://localhost:8111/admin
 ```
 
 **commit**：
 
 - `refactor(structure): step 4a - move codebuddy providers to src/providers/codebuddy`
-- `refactor(structure): step 4b - move openai router to src/api/routers`
+- `refactor(structure): step 4b - move codebuddy_openai router to src/api/routers + fix frontend path`
 
 ---
 
@@ -199,23 +264,26 @@ curl -X POST http://localhost:8111/codebuddy/v1/chat/completions \
 
 ## 步 6：合并 `stream_handler` + `request_processor` → `chat_service`
 
-**目标**：把 `src/stream_handler.py` + `src/request_processor.py` 合并为 `src/services/chat_service.py`。
+**目标**：把 `src/stream_handler.py` + `src/request_processor.py` 合并为 `src/services/chat_service.py`。同时迁移 `src/prompts/` 子目录。
 
 > 这是**最复杂**的合并，涉及业务编排重构。建议在 5b 验证稳定后再做。
 
 **操作**：
 
-1. 创建 `src/services/chat_service.py`
-2. 从 `request_processor.py` 提取：
+1. **迁移 prompts/ 子目录**（评审发现遗漏）：
+   - `git mv src/prompts src/services/prompts`
+   - 更新 `src/request_processor.py:14` 的相对路径 `Path(__file__).parent / "prompts" / ...` → `Path(__file__).parent / "prompts" / ...`（**保持不变**——合并后会变成 `src/services/request_prep.py`，路径 `Path(__file__).parent / "prompts"` 仍指向 `src/services/prompts`，正确）
+2. 创建 `src/services/chat_service.py`
+3. 从 `request_processor.py` 提取：
    - `RequestProcessor.parse_and_validate_request` → `ChatService._parse_request`
    - `RequestProcessor.prepare_payload` → `ChatService._prepare_payload`
    - `CredentialManager.get_valid_credential` → `ChatService._select_credential`
-3. 从 `stream_handler.py` 提取：
+4. 从 `stream_handler.py` 提取：
    - `CodeBuddyStreamService.handle_stream_response` → `ChatService.handle_streaming_chat`
    - `CodeBuddyStreamService.handle_non_stream_response` → `ChatService.handle_blocking_chat`
-   - 内部依赖（`SSEConnectionManager`、`StreamResponseAggregator`）保留为 `ChatService` 的私有方法或子模块
-4. 在 `api/deps.py` 加 `get_chat_service(...)` 复合依赖
-5. 更新 `api/routers/openai.py`：
+   - **`StreamResponseAggregator` 不放 `ChatService.__init__`，在 `_handle_*` 方法内 `__init__`**（per-request 状态——见 [03-key-splits.md §3.0](03-key-splits.md)）
+5. 在 `api/deps.py` 加 `get_chat_service(...)` 复合依赖
+6. 更新 `api/routers/codebuddy_openai.py`：
    ```python
    @router.post("/v1/chat/completions")
    async def chat_completions(
@@ -279,21 +347,27 @@ curl -X POST http://localhost:8111/codebuddy/v1/chat/completions \
 
 ## 时间估算
 
-| 步 | 预计工时 | 阻塞条件 |
+| 步 | 真实工时 | 阻塞条件 |
 |---|---|---|
-| 0 | 10 min | 无 |
+| 0 | 30 min（含测试前置） | 无 |
 | 1 | 5 min | 无 |
+| 1.5 | 45 min（含 10 个 import 改写 + shim 验证） | `grep -rn "from config"` 全量 |
 | 2 | 30 min | grep 替换 import + 验证 |
 | 3 | 20 min | 同上 |
 | 4a | 30 min | 同上 |
-| 4b | 20 min | 同上 |
+| 4b | 30 min（含 frontend 路径调整） | 同上 |
 | 5a | 20 min | 同上 |
-| 5b | 1.5 h | 业务逻辑重组 + OAuth2 冒烟 |
-| 6 | 2 h | 业务合并 + 流式/非流式双冒烟 |
-| 7 | 1 h | 路径调整 |
+| 5b | **2.5-3 h**（_last_auth_state 单例化 + JWT 解析 + OAuth2 端到端冒烟） | 业务逻辑重组 |
+| 6 | **3-4 h**（业务合并 + 流式/非流式 + 2 个并发请求冒烟） | 业务合并 |
+| 7 | 1.5 h（含 sse_utils 不拆 + 6 个文件路径调整） | 路径调整 |
 | 8 | 30 min | 启动验证 |
 
-总计 **~7.5 h**（不含 `refactoring-roadmap.md` 中 P0/P1 的其他工作）。
+**总计 ~11-12 h**（评审修订：原 7.5h 偏乐观 1.5-2x）。**预算 2 天，不要 1 天**。
+
+**缓冲项**：
+
+- 步 5b 的 _last_auth_state 单例化如果需要新增 `app.state.auth_flow` 初始化逻辑，+1h
+- 步 6 的并发冒烟如果发现 tool_call_index_map 真的被覆盖，+1-2h 修 bug（这恰好是评审警告的并发风险）
 
 ## 验证清单（每步必跑）
 
@@ -333,4 +407,123 @@ curl -s -X POST http://localhost:8111/codebuddy/v1/chat/completions \
 kill $SERVER_PID
 ```
 
-通过 = 这步完成；失败 = 回滚这步 commit，按报错定位。
+通过 = 这步完成；失败 = 走下面"回滚预案"。
+
+---
+
+## Definition of Done（整个重构完成时必须满足）
+
+| # | 验收项 | 验证命令 |
+|---|---|---|
+| 1 | **零旧 import 路径** | `grep -rn "from src\.logger\|from src\.http_client\|from src\.models\|from src\.schemas\|from src\.codebuddy_\|from src\.stream_handler\|from src\.request_processor\|from src\.anthropic_adapter\|from src\.usage_stats_manager\|from src\.settings_router\|from src\.frontend_router\|from src\.anthropic_router\|from src\.auth \|from src\.dependencies" src/ tests/ web.py config.py 2>/dev/null \| grep -v shim` 应返回 0 行 |
+| 2 | **零 config.py 根目录 import**（除 shim） | `grep -rn "from config\|import config" src/ tests/ web.py 2>/dev/null \| grep -v "from config import\*  *# shim"` 应返回 0 行 |
+| 3 | **层方向正确** | 跑 [01-target-layout.md §7.5](01-target-layout.md) 的 4 个 grep，应全部返回 0 |
+| 4 | **lint / type check 干净** | `ruff check . && mypy src/` 零错误 |
+| 5 | **测试通过 + 覆盖度** | `pytest` 全部通过；`src/services/chat_service.py` 覆盖 ≥ 70%；`src/services/auth_flow.py` 覆盖 ≥ 60% |
+| 6 | **冒烟测试** | `/health` 200；`/codebuddy/v1/models` 200；`/codebuddy/v1/chat/completions` 流式 + 非流式 + **2 个并发流式请求** 全部正常（验证 tool_call_index_map 不互相覆盖） |
+| 7 | **静态文件挂载** | `curl -I /admin` 返回 200 |
+| 8 | **OAuth2 端到端** | `GET /codebuddy/auth/start` 返回 device code；`GET /codebuddy/auth/poll` 在 `_last_auth_state` 跨请求保持 |
+| 9 | **prompts 文件可读** | `python -c "from src.services.prompts import simplified_claude_system_prompt_v2"` 成功 |
+| 10 | **shim 兼容** | `python -c "from config import get_server_port"` 仍工作（向后兼容） |
+
+> 任意一项不通过 = 重构未完成。
+
+---
+
+## 回滚预案（每步执行前 + 部分完成时）
+
+### 步执行前
+
+```bash
+# 1. 确认 git 干净
+git status
+# 2. 记录当前 HEAD
+git rev-parse HEAD > /tmp/last_good_commit
+# 3. 创建临时回滚分支（如果 30 min 内没完成，自动从这里回）
+git checkout -b rollback/$(date +%s)
+```
+
+### 步执行中（部分完成）
+
+如果中途发现搞砸了**且尚未 commit**：
+
+```bash
+git checkout -- .         # 放弃未 commit 的工作区改动
+git clean -fd             # 删未跟踪文件（小心！）
+```
+
+如果**已 commit 但要回滚**：
+
+```bash
+# 单步回滚：仅撤销该步的 commit
+git revert HEAD
+# 或：直接 reset（如果还没推）
+git reset --hard HEAD~1
+```
+
+### 步之间的工作树状态
+
+评审指出**步 4a 与步 4b 之间不应暂停推送**——中间状态（provider 文件已迁、router 还在原位）的 import 链可能编译失败。
+
+**硬规则**：
+
+- 步 4a commit 后**立即**做步 4b，中间不要 `git push`
+- 步 5a + 步 5b 视为一个原子单元（合并 auth+deps 然后拆 auth_router）
+- 步 6 不要拆分为"先合并一半"——要么全部完成要么不开始
+
+### 完全回滚
+
+```bash
+# 假设步 5b 完成后发现 6 不能做：回退到步 5a 之前
+git reset --hard <步5a之前的commit>
+```
+
+---
+
+## Shim 兼容层（合并后保留 1-2 周）
+
+为防止"半完成"状态被推送到远程或被其他协作者拉到，**关键模块保留 shim re-export** 1-2 周：
+
+```python
+# src/codebuddy_router.py (shim, 步 4b 后保留 1-2 周)
+"""Backward-compatible shim."""
+from src.api.routers.codebuddy_openai import router  # noqa: F401
+
+# src/codebuddy_auth_router.py (shim, 步 5b 后保留 1-2 周)
+"""Backward-compatible shim."""
+from src.api.routers.oauth import router  # noqa: F401
+
+# src/stream_handler.py (shim, 步 6 后保留 1-2 周)
+"""Backward-compatible shim."""
+from src.services.sse_stream import *  # noqa: F401, F403
+```
+
+删除时机：2 周后无 issue + 所有外部脚本都更新了 import。
+
+---
+
+## 与 refactoring-roadmap.md 的同步矩阵
+
+**问题**：`docs/refactoring-roadmap.md` 的 P1.2 / P2.3 与本路线图的步 5a / 步 5b **会互相重写**。必须明确顺序。
+
+| 冲突项 | refactoring-roadmap.md 位置 | 本路线图位置 | 谁先做 | 备注 |
+|---|---|---|---|---|
+| 删除 `codebuddy_auth_router` 中的 `authenticate` | P1.2 | 步 5a / 5b | **本路线图 5a 先做** | 5a 合并 `auth.py + dependencies.py → api/deps.py` 时**不**复制 `codebuddy_auth_router` 里的重复 `authenticate`；旧 `codebuddy_auth_router.py` 删掉后 P1.2 自动满足 |
+| 消除全局单例 | P2.3 | 步 1.5 / 5b / 6 | **P2.3 先做** | P2.3 删 `app.state.X` → 改为 `Depends(get_X)`；本路线图依赖 `app.state` 注入 `AuthFlowService` / `ChatService`。必须 P2.3 落地后才能跑本路线图 5b/6 |
+| `CODEBUDDY_SSL_VERIFY` 统一 | P0.4 | 不涉及 | P0.4 先做 | 互不相关 |
+| 端点 URL 统一 | P1.4 | 不涉及 | P1.4 先做 | 互不相关 |
+| 重复 `authenticate` 删除 | P1.2 | 步 5a | 本路线图 5a 同时处理 | 5a 不复制重复 `authenticate` 即等于执行 P1.2 |
+
+**推荐顺序**：
+
+```
+1. refactoring-roadmap.md P0 全部（P0.1-P0.5 安全 / 构建）
+2. refactoring-roadmap.md P2.3（消除全局单例）  ← 必须先做
+3. 本路线图 步 0（含测试前置）
+4. 本路线图 步 1-8
+5. refactoring-roadmap.md P1.2 / P1.4 等剩余项
+6. refactoring-roadmap.md P2.1 / P2.2 / P2.4-2.6
+```
+
+> P2.3 强制先做的原因：步 5b 引入 `AuthFlowService` 单例（`app.state.auth_flow`），如果 P2.3 还没落地，步 5b 会再写一次"app.state 注入"模式，P2.3 落地时又要改一次。
+
