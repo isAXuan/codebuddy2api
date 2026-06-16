@@ -6,7 +6,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from config import get_active_config, get_log_level, update_settings
+from src.core.config import get_active_config, get_log_level, update_settings
 
 from .auth import authenticate
 from .core.http_client import rebuild_http_client

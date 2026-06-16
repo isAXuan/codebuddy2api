@@ -3,7 +3,7 @@ from typing import Optional
 
 import httpx
 
-from config import get_connect_timeout, get_request_timeout, get_ssl_verify
+from src.core.config import get_connect_timeout, get_request_timeout, get_ssl_verify
 
 from .logging import logger
 

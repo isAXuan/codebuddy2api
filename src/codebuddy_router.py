@@ -7,7 +7,7 @@ from typing import List, Optional, cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from config import get_available_models as _get_available_models
+from src.core.config import get_available_models as _get_available_models
 
 from .auth import authenticate
 from .codebuddy_api_client import CodeBuddyAPIClient

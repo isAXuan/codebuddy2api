@@ -4,7 +4,7 @@ Authentication module for CodeBuddy2API
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer
 
-from config import get_server_password
+from src.core.config import get_server_password
 
 security = HTTPBearer(auto_error=False)
 

@@ -6,13 +6,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import config as cfg  # noqa: E402
+from src.core import config as cfg  # noqa: E402
+
 cfg.load_config()
 cfg._config_cache["CODEBUDDY_PORT"] = 8112
 cfg._config_cache["CODEBUDDY_HOST"] = "127.0.0.1"
 
 from hypercorn.asyncio import serve  # noqa: E402
 from hypercorn.config import Config  # noqa: E402
+
 import web  # noqa: E402
 
 if __name__ == "__main__":

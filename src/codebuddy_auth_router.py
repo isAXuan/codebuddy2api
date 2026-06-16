@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
-from config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
+from src.core.config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
 
 from .core.logging import logger
 

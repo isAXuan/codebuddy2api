@@ -6,7 +6,7 @@ import secrets
 import uuid
 from typing import Dict, List, Optional
 
-from config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
+from src.core.config import get_cli_version, get_codebuddy_api_endpoint, get_default_user_id
 
 from .core.logging import logger
 

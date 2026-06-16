@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 
-from config import (
+from src.core.config import (
     get_active_config,
     get_available_models,
     get_cli_version,

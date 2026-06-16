@@ -8,7 +8,7 @@ import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from config import get_codebuddy_api_endpoint
+from src.core.config import get_codebuddy_api_endpoint
 
 from .core.http_client import get_http_client
 from .core.logging import log_stream_chunk, logger
