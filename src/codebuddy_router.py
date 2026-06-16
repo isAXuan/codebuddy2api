@@ -14,7 +14,7 @@ from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
 from .core.logging import log_request, log_response, logger
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
-from .models import (
+from .domain.openai import (
     ModelInfo,
     ModelListResponse,
     OpenAIError,

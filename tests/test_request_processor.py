@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from src.models import ChatCompletionRequest, ChatMessage
+from src.domain.openai import ChatCompletionRequest, ChatMessage
 from src.request_processor import RequestProcessor, _load_simplified_claude_system_prompt
 
 
