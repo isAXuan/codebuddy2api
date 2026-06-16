@@ -89,7 +89,7 @@ def openai_to_anthropic_request(openai_body: Dict[str, Any]) -> Dict[str, Any]:
             continue
 
     anthropic_request: Dict[str, Any] = {
-        "model": openai_body.get("model", "auto-chat"),
+        "model": openai_body.get("model", "deepseek-v4-pro"),
         "messages": anthropic_messages,
         "max_tokens": openai_body.get("max_tokens", 4096),
     }

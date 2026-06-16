@@ -1477,7 +1477,7 @@
                     <div class="form-group">
                         <label class="form-label" for="testModel">模型</label>
                         <select id="testModel" class="form-input">
-                            <option value="auto-chat">auto-chat</option>
+                            <option value="deepseek-v4-pro">deepseek-v4-pro</option>
                             <option value="claude-4.0">claude-4.0</option>
                             <option value="gpt-5">gpt-5</option>
                         </select>
@@ -1517,7 +1517,7 @@
       -H "Authorization: Bearer YOUR_PASSWORD" \
       -H "Content-Type: application/json" \
       -d '{
-        "model": "auto-chat",
+        "model": "deepseek-v4-pro",
         "messages": [
           {"role": "user", "content": "Hello!"}
         ]
@@ -1532,7 +1532,7 @@
     )
 
     response = client.chat.completions.create(
-        model="auto-chat",
+        model="deepseek-v4-pro",
         messages=[
             {"role": "user", "content": "Hello!"}
         ]

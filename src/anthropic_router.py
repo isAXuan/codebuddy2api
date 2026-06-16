@@ -128,7 +128,7 @@ def _prepare_codebuddy_payload(anthropic_body: Dict[str, Any]) -> Dict[str, Any]
                 openai_messages.append({"role": "assistant", "content": str(content) if content is not None else ""})
 
     payload: Dict[str, Any] = {
-        "model": anthropic_body.get("model", "auto-chat"),
+        "model": anthropic_body.get("model", "deepseek-v4-pro"),
         "messages": openai_messages,
         "stream": True,
     }

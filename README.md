@@ -114,7 +114,7 @@ client = openai.OpenAI(
 
 # 非流式请求
 response = client.chat.completions.create(
-    model="auto-chat",
+    model="deepseek-v4-pro",
     messages=[
         {"role": "user", "content": "你好，2+2等于几？"}
     ]
@@ -123,7 +123,7 @@ print(response.choices[0].message.content)
 
 # 流式请求
 stream = client.chat.completions.create(
-    model="auto-chat",
+    model="deepseek-v4-pro",
     messages=[
         {"role": "user", "content": "写一个Python的Hello World脚本"}
     ],
@@ -141,7 +141,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "messages": [
       {"role": "user", "content": "Hello, what is 2+2?"}
     ]
@@ -152,7 +152,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "messages": [
       {"role": "user", "content": "Write a Python hello world script"}
     ],
@@ -168,7 +168,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "max_tokens": 4096,
     "messages": [
       {"role": "user", "content": "Hello, what is 2+2?"}
@@ -181,7 +181,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "max_tokens": 4096,
     "system": "You are a helpful assistant that speaks concisely.",
     "messages": [
@@ -195,7 +195,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "max_tokens": 4096,
     "stream": true,
     "messages": [
@@ -209,7 +209,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/messages" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto-chat",
+    "model": "deepseek-v4-pro",
     "max_tokens": 4096,
     "tools": [
       {

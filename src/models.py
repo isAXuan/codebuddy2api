@@ -39,7 +39,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
-    model: str = "auto-chat"
+    model: str = "deepseek-v4-pro"
     messages: List[ChatMessage]
     stream: bool = False
     temperature: Optional[float] = None
