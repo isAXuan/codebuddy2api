@@ -14,15 +14,25 @@
 
 **可选折中**（[04-migration-plan.md 步 8](04-migration-plan.md)）：在 `src/main.py` 暴露 `create_app()` 工厂，`web.py` 退化为 5 行启动脚本，**但**保留 `python web.py` 作为唯一对外入口命令。Docker 不变。
 
-## 2. 不改 `config.py` 的位置
+## 2. `config.py` 必迁（**原"可选"判断错误**）
 
-`config.py` 保持在仓库根目录，**不**迁入 `src/core/config.py`。
+> **修订**：原路线图说"config.py 留在根目录是允许的 Python 约定"——这条**对纯标准库项目成立**，对本项目**不成立**。
 
-**理由**：
+**必迁理由**：
 
-- `config.py` 在 import 时自动执行 `load_config()`（带副作用），放根目录反而让"import config 就触发副作用"这件事比放在 `src/` 下更显眼
-- `from config import get_xxx` 的 import 方向永远单向（永远从 `src/` 内部 import `config.py`），不会引发循环
-- 改为 `from src.core.config import` 意味着 `config.py` 要在 `src/` 初始化之前加载，与现状相反
+- `config.py:15` 写的是 `from src.logger import logger`
+- `config.py:182` 写的是 `from src.logger import apply_log_level`
+- 当前 import 方向：`config.py → src.logger`（`config.py` 在 `sys.path` 顶层）
+- **步 2 把 `src/logger.py` 改成 `src/core/logging.py` 必然断 `config.py`**
+- 评审确认：现状下"config.py 在根目录"不是一个独立决定，是被 `src/` 现状强制的
+
+**修正后的决策**：
+
+- `config.py` **必须**随步 1.5 迁入 `src/core/config.py`（详见 [04-migration-plan.md 步 1.5](04-migration-plan.md)）
+- 在根目录保留**临时 shim**（`config.py` 内容只是 `from src.core.config import *`）1-2 周
+- 2 周后无 issue 再彻底删根目录 `config.py`
+
+**为什么不在原方案里说"必迁"**：评审指出"保持 Python 约定"是 surface-level 论证——忽略了实际的 import 依赖。修订后明确：**这是被现有 import 链强制要求的迁移，不是风格选择**。
 
 **唯一允许的内部改动**：将 `_DEFAULT_CONFIG` 拆出到独立常量 / 模块（属于 `refactoring-roadmap.md` 中 P2.1 的范围，不在本次结构重构内）。
 
@@ -54,15 +64,20 @@
 | 修复 Dockerfile（`requirements.txt` → `uv`） | P0.3 | ✗ |
 | 统一 SSL 验证入口 | P0.4 | ✗ |
 | 凭据端点 `token_preview` 泄露 | P0.5 | ✗ |
-| 重复 `authenticate` 函数消除 | P1.2 | ✓（合并到 `api/deps.py` 顺带处理） |
+| 重复 `authenticate` 函数消除 | P1.2 | ✓（合并到 `api/deps.py` 顺带处理——见 [04-migration-plan.md 同步矩阵](04-migration-plan.md)） |
 | HTTP 客户端归位 | P1.3 | ✓（步 2 已搬迁） |
 | 端点 URL 统一 | P1.4 | ✗ |
 | 结构化 Pydantic 模型 | P2.1 | ✗（`domain/credentials.py` 命名跟进，但类型化是另一个 PR） |
 | 配置循环导入解决 | P2.2 | ✗ |
-| 消除全局单例 | P2.3 | ✗ |
+| **消除全局单例** | P2.3 | ✗（但**必须先做**——见 [04-migration-plan.md 同步矩阵](04-migration-plan.md)） |
 | ruff/mypy 配置完善 | P2.4 | ✗ |
 | 日志语言统一 | P2.5 | ✗ |
 | 硬编码默认值消除 | P2.6 | ✗ |
+
+**特别说明**：
+
+- **P1.2 与步 5a 重叠**——本路线图 5a 合并 `auth.py + dependencies.py → api/deps.py` 时**不复制** `codebuddy_auth_router` 里的重复 `authenticate`；旧 `codebuddy_auth_router.py` 删掉后 P1.2 自动满足。两个 PR 可以并行，但**评审**只算一次。
+- **P2.3 必须先做**——步 5b 引入 `AuthFlowService` 单例（`app.state.auth_flow`），如果 P2.3 还没落地把全局单例改成 `Depends`，本路线图 5b 写完后 P2.3 落地时又要重写一次。**完整顺序**：P0 → P2.3 → 本路线图 0-8 → P1.x → P2.x 剩余项。
 
 **两件事的边界**：本次结构重构**只**做"挪文件 + 改路径 + 命名调整 + 同层合并"。**不**触及行为变更、**不**做类型化、**不**消除硬编码——这些留给后续 PR。
 
