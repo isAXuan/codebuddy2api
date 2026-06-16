@@ -11,7 +11,7 @@ from .models import ChatCompletionRequest
 
 _BILLING_HEADER_PREFIX = "x-anthropic-billing-header"
 _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH = (
-    Path(__file__).parent / "simplified_claude_system_prompt_v2.txt"
+    Path(__file__).parent / "prompts" / "simplified_claude_system_prompt_v2.txt"
 )
 assert (
     _SIMPLIFIED_CLAUDE_SYSTEM_PROMPT_PATH.exists()
