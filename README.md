@@ -1,11 +1,12 @@
 # CodeBuddy2API
 
-将 CodeBuddy 官方 API 包装成一个功能强大、与 OpenAI API 格式兼容的服务。本项目可以直接调用 CodeBuddy 官方 API，并为所有标准客户端提供统一的接口。
+将 CodeBuddy 官方 API 包装成一个功能强大、与 OpenAI 和 Anthropic API 格式兼容的服务。本项目可以直接调用 CodeBuddy 官方 API，并为所有标准客户端提供统一的接口。
 
 ## 🌟 功能特性
 
 - 🔌 **OpenAI 兼容接口**：支持标准的 `/v1/chat/completions` API，无缝对接现有生态。
-- 🔄 **智能响应处理**：即使 CodeBuddy 原生仅支持流式响应，本服务也能为客户端智能处理**非流式**请求，并在后端自动完成“流式转非流式”的响应包装。
+- 🤖 **Anthropic 兼容接口**：支持标准的 `/anthropic/v1/messages` API，可对接 Claude 等客户端。
+- 🔄 **智能响应处理**：即使 CodeBuddy 原生仅支持流式响应，本服务也能为客户端智能处理**非流式**请求，并在后端自动完成"流式转非流式"的响应包装。
 - ⚡ **高性能**：完全基于 FastAPI 和 `asyncio` 构建，支持高并发异步请求。
 - 🔐 **双重认证机制**：
     - **服务访问认证**：通过环境变量设置密码，保护整个代理服务。
@@ -108,7 +109,7 @@ import openai
 
 client = openai.OpenAI(
     api_key="your_secret_password_for_this_service",
-    base_url="http://127.0.0.1:8111/codebuddy/v1"
+    base_url="http://127.0.0.1:8111/v1"
 )
 
 # 非流式请求
@@ -133,10 +134,10 @@ for chunk in stream:
 
 ```
 
-**curl 命令行示例:**
+**curl 命令行示例 (OpenAI 格式):**
 ```bash
 # 非流式请求
-curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
+curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
@@ -147,7 +148,7 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   }'
 
 # 流式请求
-curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
+curl -X POST "http://127.0.0.1:8111/v1/chat/completions" \
   -H "Authorization: Bearer your_secret_password_for_this_service" \
   -H "Content-Type: application/json" \
   -d '{
@@ -159,36 +160,129 @@ curl -X POST "http://127.0.0.1:8111/codebuddy/v1/chat/completions" \
   }'
 ```
 
+**curl 命令行示例 (Anthropic 格式):**
+```bash
+# 非流式请求
+curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+  -H "x-api-key: your_secret_password_for_this_service" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto-chat",
+    "max_tokens": 4096,
+    "messages": [
+      {"role": "user", "content": "Hello, what is 2+2?"}
+    ]
+  }'
+
+# 非流式请求（带系统提示）
+curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+  -H "x-api-key: your_secret_password_for_this_service" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto-chat",
+    "max_tokens": 4096,
+    "system": "You are a helpful assistant that speaks concisely.",
+    "messages": [
+      {"role": "user", "content": "Explain quantum computing in one sentence."}
+    ]
+  }'
+
+# 流式请求
+curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+  -H "x-api-key: your_secret_password_for_this_service" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto-chat",
+    "max_tokens": 4096,
+    "stream": true,
+    "messages": [
+      {"role": "user", "content": "Write a Python hello world script"}
+    ]
+  }'
+
+# 带工具调用的请求
+curl -X POST "http://127.0.0.1:8111/anthropic/v1/messages" \
+  -H "x-api-key: your_secret_password_for_this_service" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto-chat",
+    "max_tokens": 4096,
+    "tools": [
+      {
+        "name": "get_weather",
+        "description": "Get the current weather in a given location",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "location": {"type": "string", "description": "City name"}
+          },
+          "required": ["location"]
+        }
+      }
+    ],
+    "messages": [
+      {"role": "user", "content": "What is the weather in Tokyo?"}
+    ]
+  }'
+```
+
 ## 📝 API 端点
 
-- `POST /codebuddy/v1/chat/completions`: 核心接口，用于发送聊天请求。
-- `GET /codebuddy/v1/models`: 获取在 `.env` 文件中配置的模型列表。
-- `GET /codebuddy/v1/credentials`: （需要认证）在 Web UI 中用于列出所有凭证。
-- `POST /codebuddy/v1/credentials`: （需要认证）在 Web UI 中用于添加新凭证。
+### OpenAI 格式（base URL: `/v1`）
+
+- `POST /v1/chat/completions`: 核心接口，用于发送聊天请求（OpenAI 格式）。
+- `GET /v1/models`: 获取配置的模型列表。
+
+### Anthropic 格式（base URL: `/anthropic`）
+
+- `POST /anthropic/v1/messages`: 核心接口，用于发送聊天请求（Anthropic 格式），支持流式和非流式。
+
+### 凭证管理（需要认证）
+
+- `GET /codebuddy/v1/credentials`: 列出所有凭证。
+- `POST /codebuddy/v1/credentials`: 添加新凭证。
 - `GET /health`: 服务的健康检查端点。
+
+### 认证路由
+
+- `GET /codebuddy/auth/start`: 开始 OAuth2 认证流程。
+- `GET /codebuddy/auth/poll`: 轮询认证状态。
 
 ## 🔧 项目结构
 
 ```
 codebuddy2api/
 ├── src/                           # 源代码目录
+│   ├── anthropic_adapter.py       # Anthropic ↔ OpenAI 格式转换适配器
+│   ├── anthropic_router.py        # Anthropic Messages API 路由
 │   ├── auth.py                    # 服务访问认证模块
 │   ├── codebuddy_api_client.py    # 封装了与CodeBuddy官方API的通信
 │   ├── codebuddy_auth_router.py   # CodeBuddy OAuth2 认证路由
 │   ├── codebuddy_token_manager.py # CodeBuddy凭证加载与轮换管理器
-│   ├── codebuddy_router.py        # 核心API路由 (v1) - 已重构优化
+│   ├── codebuddy_router.py        # OpenAI 兼容 API 路由
+│   ├── dependencies.py            # FastAPI 依赖注入
 │   ├── frontend_router.py         # Web管理界面的路由
+│   ├── http_client.py             # HTTP 客户端池与生命周期管理
+│   ├── models.py                  # Pydantic 请求/响应模型
+│   ├── request_processor.py       # 请求验证与预处理
 │   ├── settings_router.py         # 设置管理路由
+│   ├── sse_utils.py               # SSE 解析、格式化、OpenAI 兼容转换
+│   ├── stream_handler.py          # 流式/非流式响应处理
+│   ├── schemas.py                 # 内部数据结构模型
 │   ├── usage_stats_manager.py     # 使用统计管理器
 │   └── keyword_replacer.py        # 关键词替换模块
 ├── frontend/
 │   └── admin.html                 # Web管理界面的前端页面
+├── tests/                         # 测试目录
 ├── .codebuddy_creds/              # 存放CodeBuddy凭证的目录 (Git会忽略其中的文件)
 ├── web.py                         # FastAPI服务主入口
 ├── config.py                      # 环境变量配置管理
-├── requirements.txt               # Python依赖列表
+├── pyproject.toml                  # Python依赖与项目配置
 ├── .env.example                   # 环境变量示例文件
-├── start.bat                      # Windows一键启动脚本
 ├── docker-compose.yml             # Docker Compose 配置
 ├── Dockerfile                     # Docker 镜像构建文件
 ├── entrypoint.sh                  # Docker 容器入口脚本
@@ -210,6 +304,10 @@ codebuddy2api/
 | `CODEBUDDY_MODELS` | (列表) | 向客户端报告的可用模型列表，用逗号分隔。 |
 | `CODEBUDDY_SSL_VERIFY` | `false` | SSL验证开关，设置为 `true` 启用SSL验证。 |
 | `CODEBUDDY_ROTATION_COUNT` | `10` | 凭证轮换计数，每N次请求后切换凭证。 |
+| `CODEBUDDY_REQUEST_TIMEOUT` | `300` | 请求超时时间（秒）。 |
+| `CODEBUDDY_CONNECT_TIMEOUT` | `30` | 连接超时时间（秒）。 |
+| `CODEBUDDY_CLI_VERSION` | `1.0.8` | CLI 版本号（User-Agent 等请求头使用）。 |
+| `CODEBUDDY_DEFAULT_USER_ID` | `b5be3a67-...` | 默认 X-User-Id（请求头中使用）。 |
 
 ## 🐛 故障排除
 
