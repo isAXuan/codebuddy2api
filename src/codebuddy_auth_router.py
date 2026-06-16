@@ -24,22 +24,27 @@ def _get_host() -> str:
     endpoint = get_codebuddy_api_endpoint()
     return urlparse(endpoint).hostname or endpoint
 
-CODEBUDDY_BASE_URL = get_codebuddy_api_endpoint()
-CODEBUDDY_AUTH_TOKEN_ENDPOINT = f'{CODEBUDDY_BASE_URL}/v2/plugin/auth/token'
-CODEBUDDY_AUTH_STATE_ENDPOINT = f'{CODEBUDDY_BASE_URL}/v2/plugin/auth/state'
+
+def _get_auth_token_endpoint() -> str:
+    return f"{get_codebuddy_api_endpoint()}/v2/plugin/auth/token"
+
+
+def _get_auth_state_endpoint() -> str:
+    return f"{get_codebuddy_api_endpoint()}/v2/plugin/auth/state"
+
+
 _last_auth_state: Optional[str] = None
 
 router = APIRouter()
 
 
-def get_jwt_secret():
+def get_jwt_secret() -> str:
     password = get_server_password()
     if not password:
         raise RuntimeError("CODEBUDDY_PASSWORD is not configured; cannot generate JWT secret")
     return hashlib.sha256(password.encode()).hexdigest()
 
 
-JWT_SECRET = get_jwt_secret()
 ALGORITHM = "HS256"
 
 # --- Helper Functions ---
@@ -109,7 +114,7 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
         async with httpx.AsyncClient(verify=False) as client:
             # 为避免上游/中间层缓存，添加随机nonce参数，确保每次请求唯一
             nonce = secrets.token_hex(8)
-            state_url = f"{CODEBUDDY_AUTH_STATE_ENDPOINT}?platform=CLI&nonce={nonce}"
+            state_url = f"{_get_auth_state_endpoint()}?platform=CLI&nonce={nonce}"
             payload = {"nonce": nonce}
 
             response = await client.post(state_url, json=payload, headers=headers, timeout=30)
@@ -127,7 +132,7 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
                             logger.warning("上游返回的state与上一次相同，尝试重新获取新的state...")
                             try:
                                 nonce2 = secrets.token_hex(8)
-                                state_url2 = f"{CODEBUDDY_AUTH_STATE_ENDPOINT}?platform=CLI&nonce={nonce2}"
+                                state_url2 = f"{_get_auth_state_endpoint()}?platform=CLI&nonce={nonce2}"
                                 payload2 = {"nonce": nonce2}
                                 async with httpx.AsyncClient(verify=False) as client2:
                                     response2 = await client2.post(
@@ -145,7 +150,7 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
                                             auth_url = nu
                             except Exception:
                                 pass
-                        token_endpoint = f"{CODEBUDDY_AUTH_TOKEN_ENDPOINT}?state={auth_state}"
+                        token_endpoint = f"{_get_auth_token_endpoint()}?state={auth_state}"
                         _last_auth_state = auth_state
 
                         return {
@@ -153,7 +158,7 @@ async def start_codebuddy_auth() -> Dict[str, Any]:
                             "method": "codebuddy_real_auth",
                             "auth_state": auth_state,
                             "verification_uri_complete": auth_url,
-                            "verification_uri": CODEBUDDY_BASE_URL,
+                            "verification_uri": get_codebuddy_api_endpoint(),
                             "token_endpoint": token_endpoint,
                             "expires_in": 1800,
                             "interval": 5,
@@ -181,7 +186,7 @@ async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
     """轮询CodeBuddy认证状态"""
     try:
         headers = get_auth_poll_headers()
-        url = f"{CODEBUDDY_AUTH_TOKEN_ENDPOINT}?state={auth_state}"
+        url = f"{_get_auth_token_endpoint()}?state={auth_state}"
 
         async with httpx.AsyncClient(verify=False) as client:
             response = await client.get(url, headers=headers, timeout=30)
