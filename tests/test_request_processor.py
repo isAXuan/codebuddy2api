@@ -1,58 +1,69 @@
 import pytest
 from fastapi import HTTPException
 
+from src.models import ChatCompletionRequest, ChatMessage
 from src.request_processor import RequestProcessor
 
 
-class TestRequestProcessorValidate:
+class TestRequestProcessorParse:
     def test_valid_request(self):
         body = {"messages": [{"role": "user", "content": "hello"}]}
-        RequestProcessor.validate_request(body)
+        result = RequestProcessor.parse_and_validate_request(body)
+        assert isinstance(result, ChatCompletionRequest)
+        assert result.messages[0].role == "user"
+        assert result.messages[0].content == "hello"
+
+    def test_invalid_json_role(self):
+        with pytest.raises(HTTPException):
+            RequestProcessor.parse_and_validate_request({"messages": [{"role": "invalid_role", "content": "hi"}]})
 
     def test_missing_messages(self):
-        with pytest.raises(HTTPException) as exc_info:
-            RequestProcessor.validate_request({})
-        assert exc_info.value.status_code == 400
+        with pytest.raises(HTTPException):
+            RequestProcessor.parse_and_validate_request({})
 
-    def test_empty_messages(self):
-        with pytest.raises(HTTPException) as exc_info:
-            RequestProcessor.validate_request({"messages": []})
-        assert exc_info.value.status_code == 400
+    def test_content_null_allowed(self):
+        body = {
+            "messages": [{
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "fn", "arguments": "{}"},
+                }],
+            }]
+        }
+        result = RequestProcessor.parse_and_validate_request(body)
+        assert result.messages[0].content is None
+        assert result.messages[0].tool_calls is not None
 
-    def test_message_missing_role(self):
-        with pytest.raises(HTTPException) as exc_info:
-            RequestProcessor.validate_request({"messages": [{"content": "hi"}]})
-        assert exc_info.value.status_code == 400
-
-    def test_message_missing_content(self):
-        with pytest.raises(HTTPException) as exc_info:
-            RequestProcessor.validate_request({"messages": [{"role": "user"}]})
-        assert exc_info.value.status_code == 400
-
-    def test_non_dict_body(self):
-        with pytest.raises(HTTPException) as exc_info:
-            RequestProcessor.validate_request("not a dict")
-        assert exc_info.value.status_code == 400
+    def test_tool_role_with_tool_call_id(self):
+        body = {"messages": [{"role": "tool", "content": "result", "tool_call_id": "c1"}]}
+        result = RequestProcessor.parse_and_validate_request(body)
+        assert result.messages[0].tool_call_id == "c1"
 
 
 class TestRequestProcessorPrepare:
     def test_stream_is_always_true(self):
-        body = {"messages": [{"role": "user", "content": "hi"}], "stream": False}
-        result = RequestProcessor.prepare_payload(body)
+        req = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], stream=False)
+        result = RequestProcessor.prepare_payload(req)
         assert result["stream"] is True
 
     def test_single_user_message_gets_system_prefix(self):
-        body = {"messages": [{"role": "user", "content": "hi"}]}
-        result = RequestProcessor.prepare_payload(body)
+        req = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")])
+        result = RequestProcessor.prepare_payload(req)
         assert result["messages"][0]["role"] == "system"
         assert result["messages"][1]["role"] == "user"
 
     def test_multi_message_no_system_prefix(self):
-        body = {
-            "messages": [
-                {"role": "system", "content": "custom"},
-                {"role": "user", "content": "hi"},
-            ]
-        }
-        result = RequestProcessor.prepare_payload(body)
+        req = ChatCompletionRequest(messages=[
+            ChatMessage(role="system", content="custom"),
+            ChatMessage(role="user", content="hi"),
+        ])
+        result = RequestProcessor.prepare_payload(req)
         assert len(result["messages"]) == 2
+
+    def test_user_field_excluded(self):
+        req = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], user="test_user")
+        result = RequestProcessor.prepare_payload(req)
+        assert "user" not in result

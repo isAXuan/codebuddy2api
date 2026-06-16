@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from config import get_codebuddy_api_endpoint
 
 from .http_client import get_http_client
+from .models import OpenAIError, OpenAIErrorResponse
 from .sse_utils import (
     SSE_HEADERS,
     OpenAICompatibilityConverter,
@@ -25,6 +26,11 @@ logger = logging.getLogger(__name__)
 
 def get_codebuddy_api_url() -> str:
     return f"{get_codebuddy_api_endpoint()}/v2/chat/completions"
+
+
+def _make_openai_error_json(status_code: int, message: str, error_type: str = "server_error") -> str:
+    body = OpenAIErrorResponse(error=OpenAIError(message=message, type=error_type, code=str(status_code)))
+    return json.dumps(body.model_dump(exclude_none=True))
 
 
 class SSEConnectionManager:
@@ -41,7 +47,7 @@ class SSEConnectionManager:
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 if attempt < self.max_retries:
                     wait_time = self.retry_delay * (2 ** attempt)
-                    logger.warning(f"连接失败，{wait_time}秒后重试 (第{attempt + 1}次): {e}")
+                    logger.warning(f"Connection failed, retrying in {wait_time}s (attempt {attempt + 1}): {e}")
                     yield format_sse_error(
                         f"Connection lost, retrying in {wait_time}s... (attempt {attempt + 1})",
                         "connection_retry",
@@ -49,14 +55,14 @@ class SSEConnectionManager:
                     await asyncio.sleep(wait_time)
                     continue
                 else:
-                    logger.error(f"重连失败，已达到最大重试次数: {e}")
+                    logger.error(f"Connection failed after {self.max_retries} retries: {e}")
                     yield format_sse_error(
                         f"Connection failed after {self.max_retries} retries: {str(e)}",
                         "connection_failed",
                     )
                     raise
             except Exception as e:
-                logger.error(f"流式处理异常: {e}")
+                logger.error(f"Stream error: {e}")
                 yield format_sse_error(f"Stream error: {str(e)}", "stream_error")
                 raise
 
@@ -113,7 +119,6 @@ class StreamResponseAggregator:
                     }
                     self.tool_call_order.append(tool_id)
                     self.current_tool_id = tool_id
-                    logger.info(f"新工具调用: {tool_id}")
                 else:
                     self.current_tool_id = tool_id
 
@@ -133,9 +138,6 @@ class StreamResponseAggregator:
                 if func.get("arguments"):
                     self.tool_call_map[self.current_tool_id]["function"]["arguments"] += func.get("arguments")
 
-            else:
-                logger.warning("工具调用缺少ID且无当前工具调用上下文，跳过处理")
-
     def finalize(self) -> Dict[str, Any]:
         if self.tool_call_map:
             self.data["tool_calls"] = []
@@ -146,18 +148,15 @@ class StreamResponseAggregator:
                         tc["function"]["arguments"]
                     )
                     self.data["tool_calls"].append(tc)
-                    logger.info(f"工具调用: {tool_id} - {tc['function']['name']}")
 
-            logger.info(f"成功聚合 {len(self.data['tool_calls'])} 个工具调用")
-
-        final_message: Dict[str, Any] = {"role": "assistant", "content": self.data["content"]}
+        final_message: Dict[str, Any] = {"role": "assistant", "content": self.data["content"] or None}
         if self.data["tool_calls"]:
             final_message["tool_calls"] = self.data["tool_calls"]
 
         finish_reason = "tool_calls" if self.data["tool_calls"] else (self.data["finish_reason"] or "stop")
 
         final_response: Dict[str, Any] = {
-            "id": self.data["id"] or str(uuid.uuid4()),
+            "id": self.data["id"] or f"chatcmpl-{uuid.uuid4().hex[:24]}",
             "object": "chat.completion",
             "created": int(time.time()),
             "model": self.data["model"] or "unknown",
@@ -169,10 +168,9 @@ class StreamResponseAggregator:
                     "logprobs": None,
                 }
             ],
+            "usage": self.data["usage"] or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
 
-        if self.data["usage"]:
-            final_response["usage"] = self.data["usage"]
         if self.data["system_fingerprint"]:
             final_response["system_fingerprint"] = self.data["system_fingerprint"]
 
@@ -184,8 +182,6 @@ class CodeBuddyStreamService:
         self.connection_manager = SSEConnectionManager(max_retries=3, retry_delay=1.0)
 
     def _handle_api_error(self, status_code: int, error_msg: str) -> None:
-        logger.error(f"CodeBuddy API错误: {status_code} - {error_msg}")
-
         if status_code == 401:
             raise HTTPException(status_code=401, detail="CodeBuddy API authentication failed")
         elif status_code == 429:
@@ -202,7 +198,7 @@ class CodeBuddyStreamService:
                 if response.status_code != 200:
                     error_text = await response.aread()
                     error_msg = error_text.decode("utf-8", errors="ignore")
-                    yield format_sse_error(f"CodeBuddy API error: {response.status_code} - {error_msg}", "api_error")
+                    yield f"data: {_make_openai_error_json(response.status_code, error_msg, 'upstream_error')}\n\n"
                     return
 
                 buffer = ""
@@ -231,14 +227,12 @@ class CodeBuddyStreamService:
                             )
 
                             if "id" not in converted_chunk:
-                                converted_chunk["id"] = str(uuid.uuid4())
+                                converted_chunk["id"] = f"chatcmpl-{uuid.uuid4().hex[:24]}"
                             if "created" not in converted_chunk:
                                 converted_chunk["created"] = int(time.time())
 
                             converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
                             yield converted_line
-                        else:
-                            yield line + "\n"
 
                 if buffer.strip():
                     chunk_data = parse_sse_line(buffer.strip())
@@ -247,14 +241,12 @@ class CodeBuddyStreamService:
                             chunk_data, tool_call_index_map
                         )
                         if "id" not in converted_chunk:
-                            converted_chunk["id"] = str(uuid.uuid4())
+                            converted_chunk["id"] = f"chatcmpl-{uuid.uuid4().hex[:24]}"
                         if "created" not in converted_chunk:
                             converted_chunk["created"] = int(time.time())
 
                         converted_line = f"data: {json.dumps(converted_chunk, ensure_ascii=False)}\n\n"
                         yield converted_line
-                    else:
-                        yield buffer + "\n"
 
         async def stream_with_retry():
             async for chunk in self.connection_manager.stream_with_retry(stream_core):
@@ -265,40 +257,40 @@ class CodeBuddyStreamService:
     async def handle_non_stream_response(self, payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
         try:
             client = await get_http_client()
-            response = await client.post(get_codebuddy_api_url(), json=payload, headers=headers)
+            async with client.stream("POST", get_codebuddy_api_url(), json=payload, headers=headers) as response:
+                if response.status_code != 200:
+                    error_text = await response.aread()
+                    error_msg = error_text.decode("utf-8", errors="ignore")
+                    self._handle_api_error(response.status_code, error_msg)
 
-            if response.status_code != 200:
-                error_msg = response.text
-                self._handle_api_error(response.status_code, error_msg)
+                aggregator = StreamResponseAggregator()
+                buffer = ""
 
-            aggregator = StreamResponseAggregator()
-            buffer = ""
+                async for chunk in response.aiter_text(chunk_size=8192):
+                    if not chunk:
+                        continue
+                    buffer += chunk
+                    while "\n" in buffer:
+                        line, buffer = buffer.split("\n", 1)
+                        obj = parse_sse_line(line)
+                        if obj:
+                            aggregator.process_chunk(obj)
 
-            async for chunk in response.aiter_text():
-                if not chunk:
-                    continue
-                buffer += chunk
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    obj = parse_sse_line(line)
+                if buffer.strip():
+                    obj = parse_sse_line(buffer.strip())
                     if obj:
                         aggregator.process_chunk(obj)
 
-            if buffer.strip():
-                obj = parse_sse_line(buffer.strip())
-                if obj:
-                    aggregator.process_chunk(obj)
-
-            return aggregator.finalize()
+                return aggregator.finalize()
 
         except httpx.TimeoutException:
-            logger.error("CodeBuddy API 超时")
+            logger.error("CodeBuddy API timeout")
             raise HTTPException(status_code=504, detail="CodeBuddy API timeout")
         except httpx.NetworkError as e:
-            logger.error(f"网络错误: {e}")
+            logger.error(f"Network error: {e}")
             raise HTTPException(status_code=502, detail=f"Network error: {str(e)}")
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"请求异常: {e}")
+            logger.error(f"Request error: {e}")
             raise HTTPException(status_code=500, detail=f"Request error: {str(e)}")
