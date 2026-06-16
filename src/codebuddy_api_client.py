@@ -209,7 +209,3 @@ class CodeBuddyAPIClient:
             'X-User-Id': user_id or get_default_user_id()
         }
         return headers
-
-
-# 全局客户端实例
-codebuddy_api_client = CodeBuddyAPIClient()

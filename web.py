@@ -9,13 +9,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_log_level, get_server_host, get_server_port
+from src.codebuddy_api_client import CodeBuddyAPIClient
 from src.codebuddy_auth_router import router as codebuddy_auth_router
 
 # Import the routers
 from src.codebuddy_router import router as codebuddy_router
+from src.codebuddy_token_manager import CodeBuddyTokenManager
 from src.frontend_router import router as frontend_router
 from src.http_client import lifecycle_manager
 from src.settings_router import router as settings_router
+from src.usage_stats_manager import UsageStatsManager
 
 # 配置日志
 logging.basicConfig(
@@ -30,11 +33,12 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     logger.info("Starting CodeBuddy2API Service")
     try:
-        # 启动时初始化资源
+        app.state.usage_stats = UsageStatsManager()
+        app.state.token_manager = CodeBuddyTokenManager(usage_stats=app.state.usage_stats)
+        app.state.api_client = CodeBuddyAPIClient()
         await lifecycle_manager.startup()
         yield
     finally:
-        # 关闭时清理资源
         await lifecycle_manager.shutdown()
         logger.info("CodeBuddy2API Service stopped")
 

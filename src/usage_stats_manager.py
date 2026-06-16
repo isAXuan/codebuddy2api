@@ -36,6 +36,3 @@ class UsageStatsManager:
                 "model_usage": dict(self.model_usage),
                 "credential_usage": dict(self.credential_usage)
             }
-
-# Global instance of the stats manager
-usage_stats_manager = UsageStatsManager()

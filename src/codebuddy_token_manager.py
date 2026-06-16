@@ -8,15 +8,13 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from .usage_stats_manager import usage_stats_manager
-
 logger = logging.getLogger(__name__)
 
 
 class CodeBuddyTokenManager:
-    """CodeBuddy Token管理器"""
+    """CodeBuddy Token Manager"""
 
-    def __init__(self, creds_dir=None):
+    def __init__(self, creds_dir=None, usage_stats=None):
         if creds_dir is None:
             from config import get_codebuddy_creds_dir
             creds_dir = get_codebuddy_creds_dir()
@@ -24,12 +22,13 @@ class CodeBuddyTokenManager:
         self.creds_dir = os.path.join(os.path.dirname(__file__), '..', creds_dir)
         self.state_file = os.path.join(self.creds_dir, 'manager_state.json')
         self.credentials = []
-        self.current_index = 0  # Start from the first credential
-        self.usage_count = 0    # Counter for the current credential usage
-        self.manual_selected_index = None  # 手动选择的凭证索引
-        self.auto_rotation_enabled = True  # 自动轮换开关，默认开启
+        self.current_index = 0
+        self.usage_count = 0
+        self.manual_selected_index = None
+        self.auto_rotation_enabled = True
+        self._usage_stats = usage_stats
         self.load_all_tokens()
-        self.load_state()  # 加载保存的状态
+        self.load_state()
 
     def load_all_tokens(self):
         """加载所有token文件"""
@@ -189,7 +188,7 @@ class CodeBuddyTokenManager:
             manual_cred = self.credentials[self.manual_selected_index]
             if not self.is_token_expired(manual_cred['data']):
                 credential_filename = os.path.basename(manual_cred['file_path'])
-                usage_stats_manager.record_credential_usage(credential_filename)
+                self._usage_stats.record_credential_usage(credential_filename)
                 logger.info(f"Using manually selected credential: {credential_filename}")
                 return manual_cred['data']
             else:
@@ -211,7 +210,7 @@ class CodeBuddyTokenManager:
             # 不轮换：固定使用当前凭证
             credential = self.credentials[self.current_index]
             credential_filename = os.path.basename(credential['file_path'])
-            usage_stats_manager.record_credential_usage(credential_filename)
+            self._usage_stats.record_credential_usage(credential_filename)
             if rotation_count == 0:
                 logger.info(f"Using fixed credential (rotation count is 0): {credential_filename}")
             else:
@@ -231,7 +230,7 @@ class CodeBuddyTokenManager:
 
         # Record usage stats
         credential_filename = os.path.basename(credential['file_path'])
-        usage_stats_manager.record_credential_usage(credential_filename)
+        self._usage_stats.record_credential_usage(credential_filename)
 
         logger.info(
             f"Using credential: {credential_filename} "
@@ -455,7 +454,3 @@ class CodeBuddyTokenManager:
                 "rotation_count": rotation_count,
                 "auto_rotation_enabled": True
             }
-
-
-# 全局token管理器实例
-codebuddy_token_manager = CodeBuddyTokenManager()

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from config import get_active_config, update_settings
 
 from .auth import authenticate
-from .usage_stats_manager import usage_stats_manager
+from .dependencies import get_usage_stats
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -56,10 +56,13 @@ async def save_settings(new_settings: Settings, _token: str = Depends(authentica
         raise HTTPException(status_code=500, detail="无法保存设置文件。")
 
 @router.get("/stats", summary="Get usage statistics")
-async def get_usage_stats(_token: str = Depends(authenticate)):
+async def get_usage_stats(
+    _token: str = Depends(authenticate),
+    usage_stats=Depends(get_usage_stats),
+):
     """Returns usage statistics for models and credentials."""
     try:
-        return usage_stats_manager.get_stats()
+        return usage_stats.get_stats()
     except Exception as e:
         logger.error(f"Error retrieving usage stats: {e}")
         raise HTTPException(status_code=500, detail="Could not retrieve usage statistics.")

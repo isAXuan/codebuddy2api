@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
 from config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
@@ -241,12 +241,9 @@ async def poll_codebuddy_auth_status(auth_state: str) -> Dict[str, Any]:
             "message": f"轮询失败: {str(e)}"
         }
 
-async def save_codebuddy_token(token_data: Dict[str, Any]) -> bool:
-    """保存CodeBuddy token到文件"""
+async def save_codebuddy_token(token_data: Dict[str, Any], token_manager) -> bool:
+    """Save CodeBuddy token to file"""
     try:
-        from .codebuddy_token_manager import codebuddy_token_manager
-
-        # 添加创建时间
         token_data["created_at"] = int(time.time())
 
         # 从JWT中解析用户信息
@@ -335,7 +332,7 @@ async def save_codebuddy_token(token_data: Dict[str, Any]) -> bool:
         filename = f"codebuddy_{safe_user_id}_{timestamp}.json"
 
         # 使用token管理器保存
-        success = codebuddy_token_manager.add_credential_with_data(
+        success = token_manager.add_credential_with_data(
             credential_data=credential_data,
             filename=filename
         )
@@ -376,11 +373,13 @@ async def start_device_auth():
 
 @router.post("/auth/poll", summary="Poll for OAuth token")
 async def poll_for_token(
+    request: Request,
     device_code: str = Body(None, embed=True),
     code_verifier: str = Body(None, embed=True),
     auth_state: str = Body(None, embed=True)
 ):
-    """轮询CodeBuddy token端点"""
+    """Poll CodeBuddy token endpoint"""
+    token_manager = request.app.state.token_manager
 
     # 如果有auth_state，说明是真实的CodeBuddy认证流程
     if auth_state:
@@ -395,7 +394,7 @@ async def poll_for_token(
                 bearer_token = token_data.get('access_token') or token_data.get('bearer_token')
                 if bearer_token:
                     # 保存token
-                    token_saved = await save_codebuddy_token(token_data)
+                    token_saved = await save_codebuddy_token(token_data, token_manager)
                     return JSONResponse(content={
                         "access_token": bearer_token,
                         "token_type": token_data.get('token_type', 'Bearer'),

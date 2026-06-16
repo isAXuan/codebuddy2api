@@ -3,7 +3,7 @@ from typing import Any, Dict
 
 from fastapi import HTTPException
 
-from .codebuddy_token_manager import codebuddy_token_manager
+from .codebuddy_token_manager import CodeBuddyTokenManager
 from .keyword_replacer import apply_keyword_replacement_to_system_message
 
 logger = logging.getLogger(__name__)
@@ -47,9 +47,9 @@ class RequestProcessor:
 
 class CredentialManager:
     @staticmethod
-    def get_valid_credential() -> Dict[str, Any]:
+    def get_valid_credential(token_manager: CodeBuddyTokenManager) -> Dict[str, Any]:
         try:
-            credential = codebuddy_token_manager.get_next_credential()
+            credential = token_manager.get_next_credential()
             if not credential:
                 raise HTTPException(status_code=401, detail="No available CodeBuddy credentials")
 
@@ -61,5 +61,5 @@ class CredentialManager:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"获取凭证失败: {e}")
+            logger.error(f"Credential retrieval failed: {e}")
             raise HTTPException(status_code=401, detail="Credential retrieval failed")
