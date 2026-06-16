@@ -27,8 +27,9 @@ _DEFAULT_CONFIG = {
     "CODEBUDDY_CREDS_DIR": ".codebuddy_creds",
     "CODEBUDDY_LOG_LEVEL": "INFO",
     "CODEBUDDY_MODELS": (
-        "claude-4.0,claude-3.7,gpt-5,gpt-5-mini,"
-        "gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat"
+        "cd-sonnet-4.6,glm-5.1,glm-5.0,glm-5.0-turbo,glm-5v-turbo,"
+        "glm-4.7,minimax-m3-pay,minimax-m2.7,kimi-k2.6,hy3-preview,"
+        "deepseek-v4-pro,deepseek-v4-flash,deepseek-v3-2-volc"
     ),
     "CODEBUDDY_ROTATION_COUNT": 1,
     "CODEBUDDY_SSL_VERIFY": "false",
