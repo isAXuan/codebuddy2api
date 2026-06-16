@@ -27,7 +27,8 @@ _DEFAULT_CONFIG = {
     "CODEBUDDY_CREDS_DIR": ".codebuddy_creds",
     "CODEBUDDY_LOG_LEVEL": "INFO",
     "CODEBUDDY_MODELS": "claude-4.0,claude-3.7,gpt-5,gpt-5-mini,gpt-5-nano,o4-mini,gemini-2.5-flash,gemini-2.5-pro,auto-chat",
-    "CODEBUDDY_ROTATION_COUNT": 1
+    "CODEBUDDY_ROTATION_COUNT": 1,
+    "CODEBUDDY_SSL_VERIFY": "false"
 }
 
 # --- Core Functions ---
@@ -130,6 +131,9 @@ def get_available_models() -> list:
 
 def get_rotation_count() -> int:
     return int(_get_config_value("CODEBUDDY_ROTATION_COUNT"))
+
+def get_ssl_verify() -> bool:
+    return str(_get_config_value("CODEBUDDY_SSL_VERIFY")).lower() == "true"
 
 # --- Public Setter for Hot-Reload ---
 
