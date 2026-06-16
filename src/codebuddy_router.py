@@ -12,8 +12,8 @@ from config import get_available_models as _get_available_models
 from .auth import authenticate
 from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
+from .core.logging import log_request, log_response, logger
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
-from .logger import log_request, log_response, logger
 from .models import (
     ModelInfo,
     ModelListResponse,

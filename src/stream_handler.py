@@ -10,8 +10,8 @@ from fastapi.responses import StreamingResponse
 
 from config import get_codebuddy_api_endpoint
 
-from .http_client import get_http_client
-from .logger import log_stream_chunk, logger
+from .core.http_client import get_http_client
+from .core.logging import log_stream_chunk, logger
 from .models import OpenAIError, OpenAIErrorResponse
 from .sse_utils import (
     SSE_HEADERS,

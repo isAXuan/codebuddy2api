@@ -13,9 +13,9 @@ from src.codebuddy_api_client import CodeBuddyAPIClient
 from src.codebuddy_auth_router import router as codebuddy_auth_router
 from src.codebuddy_router import router as codebuddy_router
 from src.codebuddy_token_manager import CodeBuddyTokenManager
+from src.core.http_client import lifecycle_manager
+from src.core.logging import logger
 from src.frontend_router import router as frontend_router
-from src.http_client import lifecycle_manager
-from src.logger import logger
 from src.settings_router import router as settings_router
 from src.usage_stats_manager import UsageStatsManager
 

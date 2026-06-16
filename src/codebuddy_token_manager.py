@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from config import get_codebuddy_creds_dir, get_rotation_count
 
-from .logger import logger
+from .core.logging import logger
 from .usage_stats_manager import UsageStatsManager
 
 

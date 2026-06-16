@@ -22,10 +22,10 @@ from .anthropic_adapter import (
 from .auth import authenticate_anthropic
 from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
+from .core.http_client import get_http_client
+from .core.logging import log_request, log_response, log_stream_chunk, logger
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
-from .http_client import get_http_client
 from .keyword_replacer import apply_keyword_replacement_to_system_message
-from .logger import log_request, log_response, log_stream_chunk, logger
 from .request_processor import CredentialManager, _replace_billing_header_system_prompt
 from .sse_utils import SSE_HEADERS, parse_sse_line
 from .stream_handler import StreamResponseAggregator, get_codebuddy_api_url

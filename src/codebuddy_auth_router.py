@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 
 from config import get_cli_version, get_codebuddy_api_endpoint, get_server_password
 
-from .logger import logger
+from .core.logging import logger
 
 
 def _get_host() -> str:

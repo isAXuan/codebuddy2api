@@ -5,7 +5,7 @@ import httpx
 
 from config import get_connect_timeout, get_request_timeout, get_ssl_verify
 
-from .logger import logger
+from .logging import logger
 
 _client_lock = asyncio.Lock()
 _http_client_pool: Optional[httpx.AsyncClient] = None

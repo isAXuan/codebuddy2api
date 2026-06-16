@@ -4,7 +4,7 @@
 """
 from typing import Any, Union
 
-from .logger import logger
+from .core.logging import logger
 
 
 def apply_keyword_replacement(text: str) -> str:

@@ -12,7 +12,7 @@ import json
 import os
 from typing import Any, Callable, Dict, Optional, cast
 
-from src.logger import logger
+from src.core.logging import logger
 
 # --- Private State ---
 _config_cache: Dict[str, Any] = {}
@@ -179,6 +179,6 @@ def update_settings(new_settings: Dict[str, Any]):
 # --- Initial Load ---
 load_config()
 
-from src.logger import apply_log_level  # noqa: E402
+from src.core.logging import apply_log_level  # noqa: E402
 
 apply_log_level(get_log_level())
