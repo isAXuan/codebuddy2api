@@ -20,7 +20,7 @@ from .anthropic_adapter import (
     make_message_start,
     make_message_stop,
 )
-from .auth import authenticate
+from .auth import authenticate_anthropic
 from .codebuddy_api_client import CodeBuddyAPIClient
 from .codebuddy_token_manager import CodeBuddyTokenManager
 from .dependencies import get_api_client, get_token_manager, get_usage_stats
@@ -188,7 +188,7 @@ async def create_message(
     token_manager: CodeBuddyTokenManager = Depends(get_token_manager),
     api_client: CodeBuddyAPIClient = Depends(get_api_client),
     usage_stats: UsageStatsManager = Depends(get_usage_stats),
-    _token: str = Depends(authenticate),
+    _token: str = Depends(authenticate_anthropic),
 ):
     try:
         try:
