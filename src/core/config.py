@@ -103,8 +103,19 @@ _config_cache: Dict[str, Any] = {}
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    """Recursively merge override into base, returning a new dict."""
-    result = {k: (v.copy() if isinstance(v, dict) else v) for k, v in base.items()}
+    """Recursively merge override into base, returning a new dict.
+
+    Dict values are deep-copied recursively; lists are copied shallowly so
+    in-place mutations on the result never leak back into DEFAULT_CONFIG.
+    """
+    result: Dict[str, Any] = {}
+    for k, v in base.items():
+        if isinstance(v, dict):
+            result[k] = _deep_merge(v, {})
+        elif isinstance(v, list):
+            result[k] = list(v)
+        else:
+            result[k] = v
     for k, v in override.items():
         if k in result and isinstance(result[k], dict) and isinstance(v, dict):
             result[k] = _deep_merge(result[k], v)

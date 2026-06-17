@@ -47,7 +47,11 @@ def _build_handlers(level: str) -> None:
     # duplicated by the default-format handler alongside our own.
     global _default_handler_removed
     if not _default_handler_removed:
-        logger.remove(0)
+        try:
+            logger.remove(0)
+        except ValueError:
+            # Already gone (e.g. module reloaded).
+            pass
         _default_handler_removed = True
 
     # Remove existing handlers tracked by us.
