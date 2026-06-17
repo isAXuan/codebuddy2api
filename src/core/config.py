@@ -20,9 +20,6 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-LOG_DIR = Path("logs")
-LOG_DIR.mkdir(exist_ok=True)
-
 # --- Paths ---
 _CONFIG_YAML_PATH = Path("config/config.yaml")
 _CONFIG_EXAMPLE_PATH = Path("config.example.yaml")
@@ -345,9 +342,9 @@ def update_settings(new_settings: Dict[str, Any]) -> None:
 
 
 # --- Initial load ---
+# NOTE: config must NOT import logging at module level. logging imports config
+# (lazily, inside functions) and self-initializes its handlers on first import,
+# which requires config to be fully loaded first. Importing logging here would
+# create a circular import that breaks any module that happens to import
+# src.core.logging before src.core.config.
 load_config()
-
-# Apply log level now that config is loaded.
-from src.core.logging import apply_log_level  # noqa: E402
-
-apply_log_level(get_log_level())
