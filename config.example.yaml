@@ -27,7 +27,8 @@ server:
 codebuddy:
   # CodeBuddy 官方端点,一般无需修改
   api_endpoint: https://www.codebuddy.cn
-  # 存放 CodeBuddy 认证凭证 (JSON) 的目录
+  # 存放 CodeBuddy 认证凭证 (JSON) 的目录。
+  # 本地开发用 .codebuddy_creds;容器部署需改为 /app/data/creds(持久化卷内)
   creds_dir: .codebuddy_creds
   # CLI 版本号 (User-Agent 等请求头使用)
   cli_version: "1.0.8"

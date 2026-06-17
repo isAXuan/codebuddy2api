@@ -1,5 +1,5 @@
 """
-Settings Router - For loading and saving .env configurations
+Settings Router - For loading and saving config/config.yaml settings.
 """
 from typing import Any, Dict
 
@@ -51,7 +51,7 @@ async def get_settings(_token: str = Depends(authenticate)):
 
 @router.post("/settings", summary="Save and hot-reload settings")
 async def save_settings(new_settings: Settings, _token: str = Depends(authenticate)):
-    """Saves settings to config.json and hot-reloads them into memory."""
+    """Saves settings to config.yaml and hot-reloads them into memory."""
     try:
         changed_keys = set(new_settings.settings.keys())
         update_settings(new_settings.settings)

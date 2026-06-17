@@ -2,8 +2,9 @@
 # 兼容 docker compose v2 与 podman-compose
 #
 # 使用:
-#   1. 拷贝配置模板并填值: cp config.example.yaml config/config.yaml
-#      (至少设置 server.password)
+#   1. 首次启动会自动生成 config/config.yaml(从镜像内 config.example.yaml 拷贝),
+#      生成后编辑它至少设置 server.password;
+#      容器场景还需把 server.host 改为 0.0.0.0、codebuddy.creds_dir 改为 /app/data/creds。
 #   2. podman-compose up -d            # 启动
 #   3. podman-compose logs -f          # 查看日志
 #   4. podman-compose down             # 停止
@@ -25,8 +26,9 @@ services:
       - "${CODEBUDDY_PORT:-8111}:8111"
 
     volumes:
-      # 配置文件:所有服务配置(密码、端口、模型、日志参数等)集中在 config/config.yaml
-      - ./config/config.yaml:/app/config/config.yaml:Z
+      # 配置目录:首次启动自动生成 config/config.yaml;挂载整个目录而非单文件,
+      # 避免宿主机文件不存在时被 compose 创建成目录导致容器内读取失败。
+      - ./config:/app/config:Z
       # 持久化数据:凭证 + 日志
       - codebuddy-data:/app/data:Z
 

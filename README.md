@@ -17,6 +17,24 @@ python web.py
 
 服务启动后，你就可以开始使用了！
 
+### 容器部署 (Docker / Podman)
+
+```bash
+# 1. 构建并启动(首次会自动生成 config/config.yaml)
+podman-compose up -d
+
+# 2. 编辑生成的配置,至少设置 server.password;
+#    容器场景还需把 server.host 改为 0.0.0.0、codebuddy.creds_dir 改为 /app/data/creds
+vim config/config.yaml
+
+# 3. 重启使配置生效
+podman-compose restart
+podman-compose logs -f          # 查看日志
+podman-compose down             # 停止
+```
+
+> 注意:容器内若 `server.host` 保持 `127.0.0.1`,服务只监听容器 loopback,宿主机端口映射无法访问,但 healthcheck 仍会误报健康。容器部署务必改为 `0.0.0.0`。
+
 ## ⚙️ API 使用
 
 ### 认证

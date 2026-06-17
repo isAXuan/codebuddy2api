@@ -1,5 +1,6 @@
 .codebuddy_creds/
 config/
+.claude/
 .venv/
 __pycache__/
 *.pyc
