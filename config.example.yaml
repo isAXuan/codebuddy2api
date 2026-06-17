@@ -36,19 +36,15 @@ codebuddy:
   default_user_id: b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b
   # 向客户端报告的可用模型列表
   models:
-    - cd-sonnet-4.6
+    - custom:cd-sonnet-4.6
+    - custom:cd-opus-4.7
+    - glm-5.2
     - glm-5.1
-    - glm-5.0
-    - glm-5.0-turbo
-    - glm-5v-turbo
-    - glm-4.7
     - minimax-m3-pay
-    - minimax-m2.7
     - kimi-k2.6
     - hy3-preview
     - deepseek-v4-pro
     - deepseek-v4-flash
-    - deepseek-v3-2-volc
   # 凭证轮换频率:每 N 次请求切换一次凭证,设为 0 关闭轮换。
   # 注意:这是"凭证"轮换,与日志 rotation 无关。
   credential_rotation_count: 1
