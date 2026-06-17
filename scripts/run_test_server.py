@@ -1,4 +1,4 @@
-"""测试用启动脚本——监听 8112，绕过 config.json 的 8111 写死。"""
+"""测试用启动脚本——监听 8112，绕过 config.yaml 的 8111 写死。"""
 import asyncio
 import sys
 from pathlib import Path
@@ -9,8 +9,8 @@ sys.path.insert(0, str(ROOT))
 from src.core import config as cfg  # noqa: E402
 
 cfg.load_config()
-cfg._config_cache["CODEBUDDY_PORT"] = 8112
-cfg._config_cache["CODEBUDDY_HOST"] = "127.0.0.1"
+cfg._config_cache["server"]["port"] = 8112
+cfg._config_cache["server"]["host"] = "127.0.0.1"
 
 from hypercorn.asyncio import serve  # noqa: E402
 from hypercorn.config import Config  # noqa: E402
