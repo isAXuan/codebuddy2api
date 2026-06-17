@@ -81,8 +81,10 @@ vim data/config/config.yaml          # 修改 server.password
 1. 解析 git commit hash（环境变量显式指定 > `git HEAD` > `local`）
 2. 检查工作区是否干净（有未提交修改需 `ALLOW_DIRTY_BUILD=1`）
 3. 以 `<hash 前 N 位>` 作为镜像 tag（默认 N=8）
-4. 若同名 tag 镜像已存在，校验其 revision label 是否一致（一致则需 `FORCE_REBUILD=1` 才重建）
-5. `docker build` 构建，注入 hash 到 `org.opencontainers.image.revision` label
+4. 若同名 tag 镜像已存在且 revision 一致：**跳过构建**（no-op），除非设 `FORCE_REBUILD=1`
+5. 否则 `docker build` 构建，注入 hash 到 `org.opencontainers.image.revision` label
+
+> 即：同一 commit 重复 `build` 不会重建，避免重复劳动。改了代码提交新 commit 后 hash 变化，自然会构建新 tag。
 
 ### `deploy` — 构建并启动
 
@@ -93,6 +95,9 @@ vim data/config/config.yaml          # 修改 server.password
 ```
 
 完整流程：构建（同 `build`）→ 启动容器（bind mount 持久化目录）→ 轮询 `/health` 等待就绪（超时 60s）→ 清理旧镜像（保留最近 `IMAGE_RETENTION_COUNT` 个，默认 5）。
+
+**重复 deploy 同一 commit**：若镜像已存在且 revision 一致，**跳过构建，直接复用该镜像重启容器**。这适合"只改了配置、没改代码"的场景——编辑 `data/config/config.yaml` 后直接 `deploy` 即可让新配置生效，无需重建镜像。设 `FORCE_REBUILD=1` 可强制重建。
+
 
 ### `start` — 启动已有镜像
 

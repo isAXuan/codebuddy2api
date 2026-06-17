@@ -76,8 +76,13 @@ Usage:
 
 Commands:
   build     Build image (tagged by git hash). Does not start a container.
+            Skips the build (no-op) if an image with the same git revision
+            already exists; set FORCE_REBUILD=1 to rebuild.
   deploy    Build image, start container, wait for HTTP ready, then clean
-            old images. (= build + start + cleanup)
+            old images. If an image with the same git revision already
+            exists, reuses it and just (re)starts the container — handy for
+            applying config-only changes. Set FORCE_REBUILD=1 to force a
+            rebuild.
   start     Start an existing image. Requires IMAGE_TAG or IMAGE_NAME. Does
             not build or clean images.
   images    List local tagged images for IMAGE_REPOSITORY.
@@ -294,7 +299,11 @@ ensure_deploy_target_can_be_built() {
       warn "目标镜像 $IMAGE_NAME 已存在且 revision 相同,将按 FORCE_REBUILD=1 重新构建并覆盖该 tag。"
       return
     fi
-    fail "目标镜像 $IMAGE_NAME 已存在且 revision 相同。请使用 start 启动已有镜像,或设置 FORCE_REBUILD=1 强制重建。"
+    # Same commit already built: skip the build and reuse the image.
+    # deploy will proceed to start the container; a bare `build` is a no-op.
+    echo "镜像已存在且 revision 相同,跳过构建: $IMAGE_NAME"
+    SKIP_BUILD=1
+    return
   fi
 
   fail "目标镜像 $IMAGE_NAME 已存在,但 revision=$existing_revision 与当前 hash=$GIT_COMMIT_HASH 不一致。请调大 IMAGE_TAG_LENGTH、换 tag,或先 rm-image。"
@@ -486,7 +495,13 @@ build_image() {
     default_tag="local"
   fi
   resolve_image_name "$default_tag"
+
+  SKIP_BUILD=0
   ensure_deploy_target_can_be_built
+
+  if [ "$SKIP_BUILD" = "1" ]; then
+    return
+  fi
 
   docker build \
     -f Dockerfile \
