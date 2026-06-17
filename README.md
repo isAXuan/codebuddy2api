@@ -29,6 +29,9 @@ python web.py
 vim data/config/config.yaml
 ./run_docker_in_server.sh deploy   # 再次部署使新配置生效
 
+# 仅构建镜像,不启动容器(如 CI 场景)
+./run_docker_in_server.sh build
+
 # 用已有镜像启动(不构建)
 IMAGE_TAG=<git-hash-prefix> ./run_docker_in_server.sh start
 

@@ -34,6 +34,8 @@ vim data/config/config.yaml
 ./run_docker_in_server.sh deploy
 ```
 
+> 若只想构建镜像（如 CI 场景，不启动容器），用 `./run_docker_in_server.sh build`，详见[命令详解](#命令详解)。
+
 部署成功后，服务监听在 `http://127.0.0.1:8111`（默认端口）：
 
 | 接口 | 地址 |
@@ -47,24 +49,33 @@ vim data/config/config.yaml
 
 ## 命令详解
 
-脚本提供 5 个子命令：
+脚本提供 6 个子命令：
 
-### `deploy` — 构建并启动
+### `build` — 仅构建镜像
 
-完整的部署流程：
+按 git hash 打 tag 构建镜像，**不启动容器、不清理旧镜像**。适合 CI 构建推送、或先 build 再单独 start 的场景。
+
+```bash
+./run_docker_in_server.sh build
+```
+
+构建流程：
 
 1. 解析 git commit hash（环境变量显式指定 > `git HEAD` > `local`）
 2. 检查工作区是否干净（有未提交修改需 `ALLOW_DIRTY_BUILD=1`）
 3. 以 `<hash 前 N 位>` 作为镜像 tag（默认 N=8）
 4. 若同名 tag 镜像已存在，校验其 revision label 是否一致（一致则需 `FORCE_REBUILD=1` 才重建）
 5. `docker build` 构建，注入 hash 到 `org.opencontainers.image.revision` label
-6. 启动容器，bind mount 持久化目录
-7. 轮询 `/health` 等待就绪（超时 60s）
-8. 清理旧镜像，保留最近 N 个（`IMAGE_RETENTION_COUNT`，默认 5）
+
+### `deploy` — 构建并启动
+
+等同于 `build` + `start` + 清理旧镜像，一步到位：
 
 ```bash
 ./run_docker_in_server.sh deploy
 ```
+
+完整流程：构建（同 `build`）→ 启动容器（bind mount 持久化目录）→ 轮询 `/health` 等待就绪（超时 60s）→ 清理旧镜像（保留最近 `IMAGE_RETENTION_COUNT` 个，默认 5）。
 
 ### `start` — 启动已有镜像
 
@@ -193,6 +204,16 @@ DATA_ROOT=/data/codebuddy2api ./run_docker_in_server.sh deploy
 ```
 
 > 首次部署后，凭证需通过 Web 管理后台（`http://<host>:<port>/`）或直接放入 `$DATA_ROOT/creds/` 添加。
+
+### 为什么挂载目录而不是单文件
+
+配置文件**可以**直接挂载单文件（如 `-v ./config.yaml:/app/config/config.yaml`），但本脚本选择挂载整个 `config/` 目录，原因：
+
+- **首次部署更稳**：当宿主机单文件不存在时，Docker 会把它**当作目录创建**，导致容器内 `open()` 一个目录报 `IsADirectoryError`。挂载目录则没有这个问题——Docker 正常创建空目录，脚本再往里生成 `config.yaml`。
+- **脚本可自动生成/适配配置**：首次 deploy 从 `config.example.yaml` 拷贝并改写 `server.host`，依赖目录可写。
+
+如果你的 `config.yaml` 由外部工具（CI / 配置管理中心）生成并维护、不希望脚本干预，可设 `SKIP_CONFIG_ADAPT=1` 跳过自动改写；此时仍挂载目录，但脚本不会触碰文件内容。
+
 
 ---
 
@@ -341,6 +362,7 @@ IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image   # 逐个删除
 
 ```bash
 ./run_docker_in_server.sh help                              # 查看用法
+./run_docker_in_server.sh build                             # 仅构建镜像(不启动)
 ./run_docker_in_server.sh deploy                            # 构建+启动+就绪检查+清理
 ./run_docker_in_server.sh images                            # 列出镜像(含 revision)
 IMAGE_TAG=<tag> ./run_docker_in_server.sh start             # 启动已有镜像

@@ -66,7 +66,7 @@ frontend/admin.html       → Single-file Web UI
 
 ## Docker
 
-- Deploy via `run_docker_in_server.sh` (subcommands: deploy/start/images/rm-image/help). No docker-compose.
+- Deploy via `run_docker_in_server.sh` (subcommands: build/deploy/start/images/rm-image/help). No docker-compose. `deploy` = `build` + start + cleanup; `build` only builds the image.
 - Image is tagged by the git commit hash prefix (`IMAGE_TAG_LENGTH`, default 8); the full hash is baked in as the `org.opencontainers.image.revision` label via the `CODEBUDDY2API_GIT_COMMIT_HASH` build-arg.
 - Volume mounts (bind, under `DATA_ROOT`, default `$REPO_ROOT/data`): `config/`→`/app/config`, `creds/`→`/app/.codebuddy_creds`, `logs/`→`/app/logs`.
 - On first deploy the script copies `config.example.yaml` into `DATA_ROOT/config/config.yaml` and rewrites `server.host` to `0.0.0.0` (set `SKIP_CONFIG_ADAPT=1` to skip). `creds_dir` stays `.codebuddy_creds`, which resolves to the mounted `/app/.codebuddy_creds`.

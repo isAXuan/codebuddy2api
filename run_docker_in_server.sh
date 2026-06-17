@@ -67,6 +67,7 @@ GIT_COMMIT_HASH=""
 usage() {
   cat <<'EOF'
 Usage:
+  run_docker_in_server.sh build
   run_docker_in_server.sh deploy
   run_docker_in_server.sh start
   run_docker_in_server.sh images
@@ -74,8 +75,9 @@ Usage:
   run_docker_in_server.sh help
 
 Commands:
-  deploy    Build image (tagged by git hash), start container, wait for HTTP
-            ready, then clean old images.
+  build     Build image (tagged by git hash). Does not start a container.
+  deploy    Build image, start container, wait for HTTP ready, then clean
+            old images. (= build + start + cleanup)
   start     Start an existing image. Requires IMAGE_TAG or IMAGE_NAME. Does
             not build or clean images.
   images    List local tagged images for IMAGE_REPOSITORY.
@@ -468,8 +470,8 @@ start_container() {
   echo "  Anthropic: http://127.0.0.1:${HOST_PORT}/codebuddy"
 }
 
-# deploy 子命令:构建镜像并启动,清理旧镜像
-command_deploy() {
+# 构建:解析 hash、校验、打 tag、docker build。供 build/deploy 复用。
+build_image() {
   cd "$REPO_ROOT"
 
   GIT_COMMIT_HASH="$(resolve_git_commit_hash)"
@@ -492,6 +494,17 @@ command_deploy() {
     -t "$IMAGE_NAME" \
     .
 
+  echo "镜像构建完成: $IMAGE_NAME (revision=${GIT_COMMIT_HASH:-local})"
+}
+
+# build 子命令:仅构建镜像,不启动容器、不清理旧镜像
+command_build() {
+  build_image
+}
+
+# deploy 子命令:构建镜像并启动,清理旧镜像
+command_deploy() {
+  build_image
   start_container 0
   cleanup_old_images "$IMAGE_NAME" "$IMAGE_RETENTION_COUNT"
 }
@@ -541,7 +554,7 @@ case "$COMMAND" in
     usage
     exit 0
     ;;
-  deploy | start | images | rm-image)
+  build | deploy | start | images | rm-image)
     shift
     if [ "$#" -gt 0 ]; then
       usage
