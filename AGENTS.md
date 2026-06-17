@@ -24,12 +24,13 @@ pytest                # tests (no test files yet)
 
 ## Config
 
-- Multi-layered: in-memory hot-settings > `config/config.json` > `.env` > hardcoded defaults
-- `CODEBUDDY_PASSWORD` is **required** — service returns 500 if unset
-- `CODEBUDDY_SSL_VERIFY` now goes through the config system (not `os.getenv`)
+- Single source of truth: `config/config.yaml` (auto-created from the checked-in `config.example.yaml` on first run). Legacy `config/config.json` is auto-migrated once. No `.env` / env vars.
+- `server.password` is **required** — service returns 500 if unset
+- All log params (level/rotation/retention/compression) live under `logging.*` and are read live by `src/core/logging.py`; changing them via the UI rebuilds the loguru handlers
 - Default API endpoint is `codebuddy.cn` — configurable, used dynamically everywhere
 - Credentials stored as JSON files in `.codebuddy_creds/`; token manager auto-rotates them
-- Settings changes via Web UI persist to `config/config.json` and hot-reload without restart
+- Settings changes via Web UI persist to `config/config.yaml` (full overwrite) and hot-reload without restart
+- The Settings API still speaks flat `CODEBUDDY_*` keys for frontend compatibility; `src/core/config.py` translates flat ↔ nested internally
 
 ## Architecture
 
@@ -57,18 +58,17 @@ frontend/admin.html       → Single-file Web UI
 ## Key Gotchas
 
 - **No requirements.txt** — deps are in `pyproject.toml` + `uv.lock`. Use `uv sync`, not pip
-- **No test suite yet** — pytest is installed but no test files exist
-- `config.py` imports `dotenv` at module load; `python-dotenv` must be installed before any module that reads config
+- `src/core/config.py` ↔ `src/core/logging.py` have a circular import: config calls `apply_log_level` at end of its import; logging reads config lazily inside functions. Don't add top-level config imports to logging.py
 - CodeBuddy's API is stream-only; non-stream requests are assembled by buffering SSE chunks in `stream_handler.py`
 - `keyword_replacer.py` mutates responses to swap competitor names — be aware when debugging response content issues
-- Endpoint URLs (`Host`, `X-Domain`) are now extracted dynamically from `CODEBUDDY_API_ENDPOINT` config
+- Endpoint URLs (`Host`, `X-Domain`) are extracted dynamically from the `codebuddy.api_endpoint` config
 - `authenticate` is defined once in `src/auth.py` — other modules import from there
 
 ## Docker
 
-- Dockerfile references `requirements.txt` which doesn't exist — needs update to use `uv` (P0 in roadmap)
-- Volume mounts: `./config:/app/config` and `./codebuddy_creds:/app/.codebuddy_creds`
-- `config/config.json` must exist as a file (even empty `{}`) before Docker first run
+- Volume mounts: `./config/config.yaml:/app/config/config.yaml` and `codebuddy-data:/app/data` (creds + logs)
+- On first run without a mounted config, the container auto-creates `/app/config/config.yaml` from the in-image `config.example.yaml`
+- For containers set `server.host: 0.0.0.0` and `codebuddy.creds_dir: /app/data/creds` in the YAML
 
 ## API Routes
 

@@ -21,7 +21,7 @@ python web.py
 
 ### 认证
 
-所有对本服务的 API 请求，都需要在 HTTP 请求头中包含你在 `.env` 文件里设置的 `CODEBUDDY_PASSWORD` 作为 Bearer Token。
+所有对本服务的 API 请求，都需要在 HTTP 请求头中包含你在 `config/config.yaml` 里设置的 `server.password` 作为 Bearer Token。
 
 `Authorization: Bearer your_secret_password_for_this_service`
 
@@ -206,34 +206,44 @@ codebuddy2api/
 ├── tests/                         # 测试目录
 ├── .codebuddy_creds/              # 存放CodeBuddy凭证的目录 (Git会忽略其中的文件)
 ├── web.py                         # FastAPI服务主入口
-├── config.py                      # 环境变量配置管理
+├── config.py                      # 配置管理(向后兼容 shim,转发到 src/core/config.py)
+├── config.example.yaml            # 配置文件模板(入库)
 ├── pyproject.toml                  # Python依赖与项目配置
-├── .env.example                   # 环境变量示例文件
 ├── docker-compose.yml             # Docker Compose 配置
 ├── Dockerfile                     # Docker 镜像构建文件
-├── entrypoint.sh                  # Docker 容器入口脚本
 └── README.md                      # 本文档
 ```
 
 ## ⚙️ 配置选项
 
-所有配置均通过 `.env` 文件或环境变量进行管理。
+所有配置集中在 **`config/config.yaml`**(首次启动时自动从 `config.example.yaml` 拷贝生成)。也可手动拷贝:
 
-| 环境变量 | 默认值 | 说明 |
-| ---------------------- | --------------------- | ---------------------------------------------------------- |
-| `CODEBUDDY_PASSWORD` | - | **(必需)** 访问此API服务的密码。 |
-| `CODEBUDDY_HOST` | `127.0.0.1` | 服务监听的主机地址。 |
-| `CODEBUDDY_PORT` | `8111` | 服务监听的端口。 |
-| `CODEBUDDY_API_ENDPOINT` | `https://www.codebuddy.ai`| CodeBuddy 官方 API 端点，一般无需修改。 |
-| `CODEBUDDY_CREDS_DIR` | `.codebuddy_creds` | 存放 CodeBuddy 认证凭证的目录。 |
-| `CODEBUDDY_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`, `INFO`, `WARNING`, `ERROR`。 |
-| `CODEBUDDY_MODELS` | (列表) | 向客户端报告的可用模型列表，用逗号分隔。 |
-| `CODEBUDDY_SSL_VERIFY` | `false` | SSL验证开关，设置为 `true` 启用SSL验证。 |
-| `CODEBUDDY_ROTATION_COUNT` | `10` | 凭证轮换计数，每N次请求后切换凭证。 |
-| `CODEBUDDY_REQUEST_TIMEOUT` | `300` | 请求超时时间（秒）。 |
-| `CODEBUDDY_CONNECT_TIMEOUT` | `30` | 连接超时时间（秒）。 |
-| `CODEBUDDY_CLI_VERSION` | `1.0.8` | CLI 版本号（User-Agent 等请求头使用）。 |
-| `CODEBUDDY_DEFAULT_USER_ID` | `b5be3a67-...` | 默认 X-User-Id（请求头中使用）。 |
+```bash
+cp config.example.yaml config/config.yaml
+```
+
+配置采用 YAML 嵌套结构,各部分说明:
+
+| 配置路径 | 默认值 | 说明 |
+| --- | --- | --- |
+| `server.password` | - | **(必填)** 访问此 API 服务的密码(Bearer Token)。 |
+| `server.host` | `127.0.0.1` | 服务监听地址。容器内需设为 `0.0.0.0`。 |
+| `server.port` | `8111` | 服务监听端口。 |
+| `codebuddy.api_endpoint` | `https://www.codebuddy.cn` | CodeBuddy 官方 API 端点,一般无需修改。 |
+| `codebuddy.creds_dir` | `.codebuddy_creds` | 存放 CodeBuddy 认证凭证的目录。 |
+| `codebuddy.cli_version` | `1.0.8` | CLI 版本号(User-Agent 等请求头使用)。 |
+| `codebuddy.default_user_id` | `b5be3a67-...` | 默认 X-User-Id(请求头中使用)。 |
+| `codebuddy.models` | (列表) | 向客户端报告的可用模型列表(YAML 数组)。 |
+| `codebuddy.credential_rotation_count` | `1` | 凭证轮换频率,每 N 次请求切换凭证,设为 `0` 关闭。 |
+| `http.ssl_verify` | `false` | SSL 证书验证开关。 |
+| `http.request_timeout` | `300` | 请求总超时(秒)。 |
+| `http.connect_timeout` | `30` | 连接超时(秒)。 |
+| `logging.level` | `INFO` | 日志级别:`DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL`。 |
+| `logging.rotation` | `10 MB` | 单文件大小上限,达到后轮转(loguru 语法)。 |
+| `logging.retention` | `3 days` | 日志保留时长,超期自动删除(含已压缩的 `.gz`)。 |
+| `logging.compression` | `gz` | 轮转后压缩格式:`gz`/`zip`/`bz2`/`xz`,留空不压缩。 |
+
+> 提示:通过 Web 管理后台(Settings 页)修改配置后会自动写回 `config/config.yaml`(会覆盖手动编辑的注释)。如需带注释的模板,编辑 `config.example.yaml` 后重新拷贝。
 
 ## 🐛 故障排除
 
@@ -245,7 +255,7 @@ codebuddy2api/
   - 这通常意味着你的 CodeBuddy `Bearer Token` 无效或已过期。请通过官网重新获取一个新的 Token，并在 Web UI 中更新。
 
 - **"Invalid password"**:
-  - 这意味着你访问本服务时，请求头中提供的 Bearer Token 与你在 `.env` 文件中设置的 `CODEBUDDY_PASSWORD` 不匹配。
+  - 这意味着你访问本服务时，请求头中提供的 Bearer Token 与你在 `config/config.yaml` 中设置的 `server.password` 不匹配。
 
 - **需要查看详细日志**:
-  - 在 `.env` 文件中设置 `CODEBUDDY_LOG_LEVEL=DEBUG`，然后重启服务。
+  - 在 `config/config.yaml` 中设置 `logging.level: DEBUG`，然后重启服务(或通过 Web 后台 Settings 页热更新)。
