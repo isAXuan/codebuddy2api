@@ -310,15 +310,29 @@ docker build --build-arg REGISTRY=docker.io ...
 
 ### deploy 失败：端口被占用
 
+`start`/`deploy` 启动前会预检 `HOST_PORT`(优先用 `lsof`，回退查 `docker ps`)，若被占用会直接报错并提示占用者，例如：
+
 ```
-docker: Error response from daemon: Bind for 127.0.0.1:8111 failed: port is already allocated.
+端口 8111 已被占用: python3.1 (PID 1642)
+如需多版本并存,请用不同的 HOST_PORT 和 CONTAINER_NAME,例如:
+  HOST_PORT=8112 CONTAINER_NAME=codebuddy2api-v2 ./run_docker_in_server.sh start
+端口 8111 被占用,无法启动容器 codebuddy2api。
 ```
 
-8111 已被占用。换端口：
+换端口即可：
 
 ```bash
 HOST_PORT=8112 ./run_docker_in_server.sh deploy
 ```
+
+> **多版本并存**：要同时跑多个版本，给每个实例不同的 `HOST_PORT`、`CONTAINER_NAME` 和 `DATA_ROOT`（否则配置/凭证会串）：
+>
+> ```bash
+> HOST_PORT=8111 CONTAINER_NAME=cb2api-v1 DATA_ROOT=./data-v1 IMAGE_TAG=<旧hash> ./run_docker_in_server.sh start
+> HOST_PORT=8112 CONTAINER_NAME=cb2api-v2 DATA_ROOT=./data-v2 IMAGE_TAG=<新hash> ./run_docker_in_server.sh start
+> ```
+>
+> 脚本按 `CONTAINER_NAME` 精确匹配删除旧容器，不会影响其他实例。
 
 ### deploy 失败：工作区有未提交修改
 

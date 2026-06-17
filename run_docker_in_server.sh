@@ -438,6 +438,32 @@ wait_for_startup_ready() {
   done
 }
 
+# 检测宿主机端口是否被占用。优先 lsof,回退到 docker ps(只能查容器占用)。
+# 返回 0=端口空闲,1=被占用(占用者信息已打印到 stderr)。
+host_port_is_free() {
+  local port="$1"
+  local holder=""
+
+  # 优先 lsof:能查到任意进程(不仅是容器)的占用。
+  if command -v lsof >/dev/null 2>&1; then
+    holder="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $1, "(PID "$2")"; exit}')"
+    if [ -n "$holder" ]; then
+      echo "端口 $port 已被占用: $holder" >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  # 回退:用 docker ps 查是否有容器映射了该端口。
+  holder="$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk -v p=":$port->" '$0 ~ p {print $1; exit}')"
+  if [ -n "$holder" ]; then
+    echo "端口 $port 已被容器占用: $holder" >&2
+    return 1
+  fi
+
+  return 0
+}
+
 # 启动 Docker 容器
 start_container() {
   local require_image_check="${1:-1}"
@@ -451,9 +477,16 @@ start_container() {
   mkdir -p "$DATA_ROOT/creds" "$DATA_ROOT/logs"
   adapt_container_config
 
-  # 删除同名旧容器
+  # 删除同名旧容器(按容器名精确匹配,不影响其他实例)
   if [ "$(docker ps -aq -f "name=^/${CONTAINER_NAME}$")" ]; then
     docker rm -f "$CONTAINER_NAME"
+  fi
+
+  # 启动前检测端口:删除同名旧容器后再查,避免误报自己之前的占用。
+  if ! host_port_is_free "$HOST_PORT"; then
+    echo "如需多版本并存,请用不同的 HOST_PORT 和 CONTAINER_NAME,例如:" >&2
+    echo "  HOST_PORT=8112 CONTAINER_NAME=codebuddy2api-v2 ./run_docker_in_server.sh start" >&2
+    fail "端口 $HOST_PORT 被占用,无法启动容器 $CONTAINER_NAME。"
   fi
 
   local run_output
