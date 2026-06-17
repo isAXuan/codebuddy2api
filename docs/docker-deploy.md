@@ -26,12 +26,29 @@ docker version && curl --version && git --version
 ```bash
 # 1. 构建并启动（自动按 git hash 打 tag、生成配置、等待 /health 就绪、清理旧镜像）
 ./run_docker_in_server.sh deploy
+```
 
-# 2. 首次部署后，编辑生成的配置，至少设置 server.password
-vim data/config/config.yaml
+首次启动会自动生成一个**随机密码**并写入 `data/config/config.yaml`，同时在启动日志中打印：
 
-# 3. 再次 deploy 使新配置生效
-./run_docker_in_server.sh deploy
+```
+Generated random password: <xxxx>
+This password is stored in config/config.yaml. Change it as needed.
+```
+
+查看密码：
+
+```bash
+# 从启动日志获取
+docker logs codebuddy2api 2>&1 | grep "Generated random password"
+# 或直接看配置文件
+grep "password:" data/config/config.yaml
+```
+
+如需自定义密码，编辑配置后再次 deploy：
+
+```bash
+vim data/config/config.yaml          # 修改 server.password
+./run_docker_in_server.sh deploy      # 重新部署使新配置生效
 ```
 
 > 若只想构建镜像（如 CI 场景，不启动容器），用 `./run_docker_in_server.sh build`，详见[命令详解](#命令详解)。
@@ -124,12 +141,14 @@ IMAGE_TAG=f68f2225 ./run_docker_in_server.sh rm-image
 
 所有服务配置集中在 `data/config/config.yaml`（首次 deploy 时从 `config.example.yaml` 自动生成）。完整字段说明见 [README 配置选项](../README.md#️-配置选项)。
 
-**必须设置的字段**：
+**密码**：首次生成配置时会自动产生一个随机密码（见快速开始），无需手动设置即可使用。如需自定义：
 
 ```yaml
 server:
-  password: "你的访问密码"   # 必填，API 调用时作为 Bearer Token
+  password: "你的访问密码"   # API 调用时作为 Bearer Token
 ```
+
+> 注意：密码为空时服务端会拒绝所有需认证的请求（返回 500），管理后台也无法登录。**首次启动已自动生成随机密码**，避免空密码运行。
 
 **容器自动适配**：脚本首次生成配置时会自动把 `server.host` 改为 `0.0.0.0`（容器需监听全部接口，否则外部无法访问）。若你手动维护配置不希望被改，设 `SKIP_CONFIG_ADAPT=1`。
 
@@ -312,7 +331,8 @@ ALLOW_DIRTY_BUILD=1 ./run_docker_in_server.sh deploy
 
 脚本会打印容器最近 80 条日志。常见原因：
 
-- **`config.yaml` 缺少 `server.password`**：服务启动后返回 500。编辑 `data/config/config.yaml` 设置密码后重新 deploy。
+- **`config.yaml` 缺少 `server.password`**：首次启动会自动生成随机密码（日志可见），正常不会出现空密码。若手动删过密码导致为空，服务端对需认证的请求返回 500、管理后台无法登录。编辑 `data/config/config.yaml` 设置密码后重新 deploy。
+- **忘记密码**：从启动日志 `docker logs codebuddy2api 2>&1 | grep "Generated random password"` 获取，或直接查看 `data/config/config.yaml` 中的 `server.password`。
 - **凭证未添加**：服务能启动但 API 调用会报无凭证。通过 Web 后台添加凭证。
 - **端口冲突 / 配置错误**：查看日志 `docker logs codebuddy2api`。
 

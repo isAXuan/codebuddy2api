@@ -25,8 +25,8 @@ python web.py
 # 构建并启动(自动按 git hash 打 tag、生成 config.yaml、等待 /health 就绪、清理旧镜像)
 ./run_docker_in_server.sh deploy
 
-# 编辑生成的配置,至少设置 server.password(host 已被脚本自动改为 0.0.0.0)
-vim data/config/config.yaml
+# 首次启动会自动生成随机密码(启动日志可见),如需自定义:
+vim data/config/config.yaml            # 修改 server.password
 ./run_docker_in_server.sh deploy   # 再次部署使新配置生效
 
 # 仅构建镜像,不启动容器(如 CI 场景)
@@ -269,7 +269,7 @@ cp config.example.yaml config/config.yaml
 
 | 配置路径 | 默认值 | 说明 |
 | --- | --- | --- |
-| `server.password` | - | **(必填)** 访问此 API 服务的密码(Bearer Token)。 |
+| `server.password` | 自动生成 | 访问此 API 服务的密码(Bearer Token)。首次启动自动生成随机密码(日志可见),可自行修改。 |
 | `server.host` | `127.0.0.1` | 服务监听地址。容器内需设为 `0.0.0.0`。 |
 | `server.port` | `8111` | 服务监听端口。 |
 | `codebuddy.api_endpoint` | `https://www.codebuddy.cn` | CodeBuddy 官方 API 端点,一般无需修改。 |

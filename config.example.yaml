@@ -18,7 +18,9 @@ server:
   host: 127.0.0.1
   # 服务监听端口
   port: 8111
-  # (必填)API 访问密码,客户端需在 Authorization 头中作为 Bearer Token 提供
+  # API 访问密码,客户端需在 Authorization 头中作为 Bearer Token 提供。
+  # 首次启动时,程序会自动生成一个随机密码并写入 config/config.yaml
+  # (同时在启动日志中打印),如需自定义请启动后修改 config/config.yaml。
   password: null
 
 # -----------------

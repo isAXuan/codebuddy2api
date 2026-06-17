@@ -1823,19 +1823,23 @@
                     headers: { 'Authorization': `Bearer ${password}` }
                 });
 
-                if (testResponse.status !== 403) {
+                if (testResponse.status === 200) {
                     servicePassword = password;
                     isAuthenticated = true;
                     sessionStorage.setItem('servicePassword', password);
-                    
+
                     showDashboardPage();
                     loadDashboard();
                     showNotification('登录成功！', 'success');
-                } else {
+                } else if (testResponse.status === 500) {
+                    throw new Error('服务端未配置密码，请检查 config/config.yaml 中的 server.password');
+                } else if (testResponse.status === 403) {
                     throw new Error('密码错误');
+                } else {
+                    throw new Error(`登录失败（HTTP ${testResponse.status}）`);
                 }
             } catch (error) {
-                showLoginError('密码错误，请重试');
+                showLoginError(error.message || '密码错误，请重试');
             } finally {
                 loginButton.disabled = false;
                 loginButton.innerHTML = '<i class="fas fa-sign-in-alt"></i> 登录';
