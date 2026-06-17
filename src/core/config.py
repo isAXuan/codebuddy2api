@@ -114,7 +114,12 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
 
 
 def _migrate_legacy_json() -> None:
-    """One-time migration: config/config.json -> config/config.yaml."""
+    """One-time migration: config/config.json -> config/config.yaml.
+
+    On failure the legacy json is renamed to config.json.bak so it is
+    preserved (not silently lost) and we don't retry forever; a fresh
+    default config.yaml is then generated from the example template.
+    """
     if not _LEGACY_CONFIG_JSON_PATH.exists() or _CONFIG_YAML_PATH.exists():
         return
     try:
@@ -129,7 +134,14 @@ def _migrate_legacy_json() -> None:
         _LEGACY_CONFIG_JSON_PATH.unlink()
         print(f"Migrated legacy config.json -> {_CONFIG_YAML_PATH}")
     except Exception as e:  # noqa: BLE001
-        print(f"Warning: failed to migrate legacy config.json: {e}")
+        # Preserve the unreadable legacy file instead of losing it, and stop
+        # retrying on every startup.
+        backup = _LEGACY_CONFIG_JSON_PATH.with_suffix(".json.bak")
+        try:
+            _LEGACY_CONFIG_JSON_PATH.rename(backup)
+            print(f"Failed to migrate config.json ({e}); renamed to {backup}. A default config.yaml will be generated.")
+        except OSError:
+            print(f"Failed to migrate config.json ({e}) and could not rename it. A default config.yaml will be generated.")
 
 
 def _ensure_config_file() -> None:
@@ -154,7 +166,8 @@ def load_config() -> None:
     _migrate_legacy_json()
     _ensure_config_file()
 
-    config = DEFAULT_CONFIG
+    # Start from an independent copy so a failed load never mutates DEFAULT_CONFIG.
+    config = _deep_merge(DEFAULT_CONFIG, {})
     try:
         with open(_CONFIG_YAML_PATH, "r", encoding="utf-8") as f:
             loaded = yaml.safe_load(f) or {}
@@ -204,14 +217,18 @@ def _flat_to_nested(flat: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _nested_to_flat(nested: Dict[str, Any]) -> Dict[str, Any]:
-    """Convert the nested YAML structure to flat CODEBUDDY_* keys."""
+    """Convert the nested YAML structure to flat CODEBUDDY_* keys (all strings)."""
     flat: Dict[str, Any] = {}
     for flat_key, (section, key) in _FLAT_KEY_MAP.items():
         value = nested.get(section, {}).get(key)
         if flat_key == "CODEBUDDY_MODELS":
-            flat[flat_key] = ",".join(value) if isinstance(value, list) else (value or "")
+            flat[flat_key] = ",".join(value) if isinstance(value, list) else (str(value) if value is not None else "")
+        elif value is None:
+            flat[flat_key] = ""
         else:
-            flat[flat_key] = value if value is not None else ""
+            # Normalize to string so the flat layer (UI API) has a stable contract:
+            # ints/bools become "8111"/"false" rather than leaking native types.
+            flat[flat_key] = str(value)
     return flat
 
 
