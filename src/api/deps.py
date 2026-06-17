@@ -9,6 +9,7 @@ from fastapi.security import HTTPBearer
 from src.core.config import get_server_password
 from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
+from src.services.auth_flow import AuthFlowService
 from src.usage_stats_manager import UsageStatsManager
 
 security = HTTPBearer(auto_error=False)
@@ -69,3 +70,12 @@ def get_api_client(request: Request) -> CodeBuddyAPIClient:
 
 def get_usage_stats(request: Request) -> UsageStatsManager:
     return request.app.state.usage_stats
+
+
+def get_auth_flow(request: Request) -> AuthFlowService:
+    """Return the AuthFlowService singleton stored on app.state.
+
+    The service is **stateful** (holds ``_last_auth_state``) and must be
+    shared across requests — see docs/structure-refactor/03-key-splits.md §2.2.
+    """
+    return request.app.state.auth_flow
