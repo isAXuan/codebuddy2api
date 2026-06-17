@@ -1,12 +1,18 @@
 # syntax=docker/dockerfile:1.7
 #
 # CodeBuddy2API 容器镜像
-# 参考: pi_ai/examples/seedance_agent_with_skills/Dockerfile
 #
-# 构建:  podman build -t codebuddy2api:latest .
-# 运行:  podman run -d --name codebuddy2api -p 8111:8111 \
-#            -v codebuddy-data:/app/data:Z codebuddy2api:latest
+# 构建(通常由 run_docker_in_server.sh deploy 完成):
+#   docker build -f Dockerfile \
+#     --build-arg CODEBUDDY2API_GIT_COMMIT_HASH=<git-hash> \
+#     -t codebuddy2api:<git-hash-prefix> .
 #
+# 运行(由 run_docker_in_server.sh start/deploy 完成):
+#   docker run -d -p 8111:8111 \
+#     -v $DATA/config:/app/config \
+#     -v $DATA/creds:/app/.codebuddy_creds \
+#     -v $DATA/logs:/app/logs \
+#     codebuddy2api:<git-hash-prefix>
 
 ARG REGISTRY=docker.xuanyuan.run
 ARG UV_PYTHON_DOWNLOADS=0
@@ -45,7 +51,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python /app/.venv/bin/python --no-deps .
 
 # 冒烟测试:确保关键依赖能正常 import
-RUN /app/.venv/bin/python -c "import fastapi, hypercorn, httpx, pydantic, loguru; from web import app; print('import ok')"
+RUN /app/.venv/bin/python -c "import fastapi, hypercorn, httpx, pydantic, loguru, yaml; from web import app; print('import ok')"
 
 
 # ---------- runtime: 仅保留 .venv + 应用文件 ----------
@@ -74,20 +80,16 @@ COPY web.py config.py ./
 COPY src ./src
 COPY frontend ./frontend
 
-# 运行时配置通过挂载 config/config.yaml 提供;无挂载时首次启动会从
-# 镜像内的 config.example.yaml 自动生成一份(位于 /app/config/config.yaml)。
-# 持久化目录:凭证 / config.yaml / 日志
-RUN mkdir -p /app/data/creds /app/data/logs /app/config
+# 持久化目录(挂载点):配置 / 凭证 / 日志。run_docker_in_server.sh 会 bind mount 这三者。
+RUN mkdir -p /app/config /app/.codebuddy_creds /app/logs
 
 EXPOSE 8111
-VOLUME ["/app/data"]
+VOLUME ["/app/config", "/app/.codebuddy_creds", "/app/logs"]
 
 # 容器自检,作为 healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request,sys; \
 sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8111/health', timeout=3).status == 200 else 1)" \
     || exit 1
-
-WORKDIR /app
 
 CMD ["python", "web.py"]

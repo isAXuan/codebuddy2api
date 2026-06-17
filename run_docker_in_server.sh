@@ -1,0 +1,556 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 显式命令式 Docker 部署脚本(仿 pi_ai/examples/seedance_agent_with_skills/run_docker_in_server.sh)。
+# 用 docker 直接构建/运行,不依赖 docker-compose。
+# 镜像 tag 取自 git commit hash 前缀,便于追溯版本。
+#
+# 可按需覆盖这些变量:
+#   REPO_ROOT=/path/to/codebuddy2api
+#   HOST_PORT=8111
+#   CONTAINER_NAME=codebuddy2api
+#   DATA_ROOT=/path/to/data
+#   IMAGE_REPOSITORY=codebuddy2api
+#   IMAGE_TAG=<git-hash-prefix>
+#   IMAGE_NAME=<repository:tag>
+
+# 仓库根目录:默认为脚本所在目录,可通过 REPO_ROOT 覆盖
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# 容器名称:可通过 CONTAINER_NAME 覆盖
+CONTAINER_NAME="${CONTAINER_NAME:-codebuddy2api}"
+# 宿主机暴露端口:可通过 HOST_PORT 覆盖
+HOST_PORT="${HOST_PORT:-8111}"
+# 容器内部监听端口:可通过 CONTAINER_PORT 覆盖
+CONTAINER_PORT="${CONTAINER_PORT:-8111}"
+# 数据持久化根目录:其下设 config/ creds/ logs/ 三个子目录,可通过 DATA_ROOT 覆盖
+DATA_ROOT="${DATA_ROOT:-$REPO_ROOT/data}"
+# 镜像仓库名:可通过 IMAGE_REPOSITORY 覆盖
+IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-codebuddy2api}"
+# 本地保留的镜像数量:0 表示不清理,可通过 IMAGE_RETENTION_COUNT 覆盖
+IMAGE_RETENTION_COUNT="${IMAGE_RETENTION_COUNT:-5}"
+# 镜像 tag 截取的 hash 长度:可通过 IMAGE_TAG_LENGTH 覆盖
+IMAGE_TAG_LENGTH="${IMAGE_TAG_LENGTH:-8}"
+# 启动就绪探测 URL:默认探测本地 /health,可通过 STARTUP_READY_URL 覆盖
+STARTUP_READY_URL="${STARTUP_READY_URL:-http://127.0.0.1:${HOST_PORT}/health}"
+# 启动就绪探测总超时时间(秒)
+STARTUP_READY_TIMEOUT_SECONDS="${STARTUP_READY_TIMEOUT_SECONDS:-60}"
+# 启动就绪探测轮询间隔(秒)
+STARTUP_READY_INTERVAL_SECONDS="${STARTUP_READY_INTERVAL_SECONDS:-2}"
+# 单次 curl 请求超时时间(秒)
+STARTUP_READY_REQUEST_TIMEOUT_SECONDS="${STARTUP_READY_REQUEST_TIMEOUT_SECONDS:-2}"
+
+# 构建时注入镜像的 git commit hash(build-arg 名,与 Dockerfile 一致)
+BUILD_ARG_NAME="CODEBUDDY2API_GIT_COMMIT_HASH"
+
+# 标记 IMAGE_NAME 是否由外部显式传入(1=已设置,0=未设置)
+IMAGE_NAME_WAS_SET=0
+if [ -n "${IMAGE_NAME:-}" ]; then
+  IMAGE_NAME_WAS_SET=1
+fi
+# 标记 IMAGE_REPOSITORY 是否由外部显式传入
+IMAGE_REPOSITORY_WAS_SET=0
+if [ -n "${IMAGE_REPOSITORY:-}" ]; then
+  IMAGE_REPOSITORY_WAS_SET=1
+fi
+# 标记 IMAGE_TAG 是否由外部显式传入
+IMAGE_TAG_WAS_SET=0
+if [ -n "${IMAGE_TAG:-}" ]; then
+  IMAGE_TAG_WAS_SET=1
+fi
+
+# 脚本接收的第一个参数作为子命令
+COMMAND="${1:-}"
+# 解析到的 git commit hash(完整)
+GIT_COMMIT_HASH=""
+
+# 打印脚本用法说明
+usage() {
+  cat <<'EOF'
+Usage:
+  run_docker_in_server.sh deploy
+  run_docker_in_server.sh start
+  run_docker_in_server.sh images
+  run_docker_in_server.sh rm-image
+  run_docker_in_server.sh help
+
+Commands:
+  deploy    Build image (tagged by git hash), start container, wait for HTTP
+            ready, then clean old images.
+  start     Start an existing image. Requires IMAGE_TAG or IMAGE_NAME. Does
+            not build or clean images.
+  images    List local tagged images for IMAGE_REPOSITORY.
+  rm-image  Remove one explicit image tag. Requires IMAGE_TAG or IMAGE_NAME.
+  help      Show this message.
+
+Common env:
+  REPO_ROOT=/path/to/repo
+  HOST_PORT=8111
+  CONTAINER_NAME=codebuddy2api
+  DATA_ROOT=/path/to/data          # holds config/ creds/ logs/
+  IMAGE_REPOSITORY=codebuddy2api
+  IMAGE_TAG=<git-hash-prefix>
+  IMAGE_NAME=<repository:tag>
+  IMAGE_TAG_LENGTH=8
+  IMAGE_RETENTION_COUNT=5
+  ALLOW_DIRTY_BUILD=1              # 允许工作区有未提交修改时构建
+  ALLOW_UNVERSIONED_BUILD=1        # 允许非 git 仓库构建(tag=local)
+  FORCE_REBUILD=1                  # 同 tag 同 revision 时强制重建
+  SKIP_CONFIG_ADAPT=1              # 跳过自动把 config.yaml 的 host 改为 0.0.0.0
+EOF
+}
+
+# 错误输出并退出
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+
+# 警告输出(不退出)
+warn() {
+  echo "WARNING: $1" >&2
+}
+
+# 去除字符串首尾空白字符
+trim_value() {
+  printf "%s" "$1" | sed "s/^[[:space:]]*//;s/[[:space:]]*$//"
+}
+
+# 规范化 git hash:转小写,仅接受 40 位(SHA-1)或 64 位(SHA-256)完整十六进制
+normalize_git_hash() {
+  local raw
+  raw="$(trim_value "$1" | tr "[:upper:]" "[:lower:]")"
+  if [[ "$raw" =~ ^[0-9a-f]{40}$ || "$raw" =~ ^[0-9a-f]{64}$ ]]; then
+    printf "%s" "$raw"
+    return 0
+  fi
+  return 1
+}
+
+# 解析当前构建对应的 git commit hash:优先环境变量显式指定,其次 git HEAD,最后允许未版本化构建
+resolve_git_commit_hash() {
+  local explicit_hash
+  explicit_hash="$(trim_value "${CODEBUDDY2API_GIT_COMMIT_HASH:-}")"
+  if [ -n "$explicit_hash" ]; then
+    normalize_git_hash "$explicit_hash" || fail "CODEBUDDY2API_GIT_COMMIT_HASH 必须是完整 40 或 64 位十六进制 hash。"
+    return
+  fi
+
+  local raw_hash
+  if raw_hash="$(git -C "$REPO_ROOT" rev-parse --verify HEAD 2>/dev/null)"; then
+    normalize_git_hash "$raw_hash" || fail "git rev-parse 返回了非法 commit hash: $raw_hash"
+    return
+  fi
+
+  if [ "${ALLOW_UNVERSIONED_BUILD:-}" = "1" ]; then
+    warn "无法读取 git commit hash,将构建未版本化镜像(tag=local)。"
+    printf ""
+    return
+  fi
+
+  fail "无法读取 git commit hash。请在 REPO_ROOT git 仓库内构建,或设置 CODEBUDDY2API_GIT_COMMIT_HASH,或显式设置 ALLOW_UNVERSIONED_BUILD=1。"
+}
+
+# 检查 git 工作区是否有未提交修改
+check_dirty_worktree() {
+  if ! git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    return
+  fi
+
+  local status
+  status="$(git -C "$REPO_ROOT" status --porcelain)"
+  if [ -z "$status" ]; then
+    return
+  fi
+
+  if [ "${ALLOW_DIRTY_BUILD:-}" = "1" ]; then
+    warn "当前 git 工作区存在未提交修改,镜像 hash 只代表 HEAD。"
+    return
+  fi
+
+  fail "当前 git 工作区存在未提交修改。请先提交/清理,或显式设置 ALLOW_DIRTY_BUILD=1。"
+}
+
+# 校验 IMAGE_RETENTION_COUNT 是否为非负整数
+validate_retention_count() {
+  [[ "$IMAGE_RETENTION_COUNT" =~ ^[0-9]+$ ]] || fail "IMAGE_RETENTION_COUNT 必须是非负整数。"
+}
+
+# 通用校验:正整数
+validate_positive_integer() {
+  local name="$1" value="$2"
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] || fail "$name 必须是正整数。"
+}
+
+# 通用校验:非负整数
+validate_non_negative_integer() {
+  local name="$1" value="$2"
+  [[ "$value" =~ ^[0-9]+$ ]] || fail "$name 必须是非负整数。"
+}
+
+# 校验启动探测相关配置项,并检查 curl 是否可用
+validate_startup_probe_config() {
+  validate_non_negative_integer "STARTUP_READY_TIMEOUT_SECONDS" "$STARTUP_READY_TIMEOUT_SECONDS"
+  validate_positive_integer "STARTUP_READY_INTERVAL_SECONDS" "$STARTUP_READY_INTERVAL_SECONDS"
+  validate_positive_integer "STARTUP_READY_REQUEST_TIMEOUT_SECONDS" "$STARTUP_READY_REQUEST_TIMEOUT_SECONDS"
+  if ! command -v curl >/dev/null 2>&1; then
+    fail "缺少 curl,无法在清理旧镜像前确认服务就绪。请安装 curl。"
+  fi
+}
+
+# 校验 IMAGE_TAG_LENGTH:必须整数,有 hash 时介于 6 到 hash 长度之间
+validate_image_tag_length() {
+  local hash_length="${#GIT_COMMIT_HASH}"
+  [[ "$IMAGE_TAG_LENGTH" =~ ^[0-9]+$ ]] || fail "IMAGE_TAG_LENGTH 必须是整数。"
+  [ "$hash_length" -eq 0 ] && return
+  if [ "$IMAGE_TAG_LENGTH" -lt 6 ] || [ "$IMAGE_TAG_LENGTH" -gt "$hash_length" ]; then
+    fail "IMAGE_TAG_LENGTH 必须在 6 到 $hash_length 之间。"
+  fi
+}
+
+# 判断镜像名称是否包含 tag(冒号分隔)
+image_name_has_tag() {
+  local last_component="${1##*/}"
+  [[ "$last_component" == *:* ]]
+}
+
+# 解析最终镜像全名(repository:tag)
+resolve_image_name() {
+  local default_tag="$1"
+  if [ "$IMAGE_NAME_WAS_SET" = "1" ]; then
+    if ! image_name_has_tag "$IMAGE_NAME"; then
+      fail "显式 IMAGE_NAME 必须包含 tag,例如 IMAGE_NAME=codebuddy2api:<git-hash>;不允许依赖 Docker 隐式 latest。"
+    fi
+    if [ "$IMAGE_TAG_WAS_SET" = "1" ] || [ "$IMAGE_REPOSITORY_WAS_SET" = "1" ]; then
+      warn "已显式设置 IMAGE_NAME=$IMAGE_NAME,IMAGE_REPOSITORY/IMAGE_TAG 将被忽略。"
+    fi
+  else
+    local resolved_tag="${IMAGE_TAG:-$default_tag}"
+    [ -z "$resolved_tag" ] && fail "当前命令必须设置 IMAGE_TAG 或 IMAGE_NAME。"
+    IMAGE_NAME="${IMAGE_REPOSITORY}:${resolved_tag}"
+  fi
+
+  if [[ "$IMAGE_NAME" == *":latest" ]]; then
+    warn "正在使用 latest tag,默认 hash tag 追溯能力将被覆盖。"
+  fi
+}
+
+# 从完整镜像名提取 repository(去掉 tag)
+image_repository_from_name() {
+  local image_name="$1"
+  [ -z "$image_name" ] && return 1
+  [[ "$image_name" == *@* ]] && return 1
+  local last_component="${image_name##*/}"
+  if [[ "$last_component" == *:* ]]; then
+    printf "%s" "${image_name%:*}"
+    return 0
+  fi
+  printf "%s" "$image_name"
+}
+
+# 为 images 子命令解析 repository
+repository_for_images_command() {
+  if [ "$IMAGE_NAME_WAS_SET" = "1" ]; then
+    image_repository_from_name "$IMAGE_NAME" || return 1
+    return
+  fi
+  printf "%s" "$IMAGE_REPOSITORY"
+}
+
+# 检查镜像是否在本地存在
+docker_image_exists() {
+  docker image inspect "$1" >/dev/null 2>&1
+}
+
+# 读取镜像的 org.opencontainers.image.revision label
+docker_image_revision() {
+  local revision
+  if ! revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null)"; then
+    return 1
+  fi
+  [ -z "$revision" ] || [ "$revision" = "<no value>" ] && return 1
+  printf "%s" "$revision"
+}
+
+# 读取镜像创建时间
+docker_image_created() {
+  docker image inspect --format '{{.Created}}' "$1" 2>/dev/null || true
+}
+
+# 确保 deploy 目标镜像可安全构建:若已存在,校验 revision label
+ensure_deploy_target_can_be_built() {
+  if ! docker_image_exists "$IMAGE_NAME"; then
+    return
+  fi
+
+  local existing_revision
+  if ! existing_revision="$(docker_image_revision "$IMAGE_NAME")"; then
+    fail "目标镜像 $IMAGE_NAME 已存在,但缺少 org.opencontainers.image.revision label;请换 tag、先 rm-image,或调大 IMAGE_TAG_LENGTH。"
+  fi
+
+  if [ "$existing_revision" = "$GIT_COMMIT_HASH" ]; then
+    if [ "${FORCE_REBUILD:-}" = "1" ]; then
+      warn "目标镜像 $IMAGE_NAME 已存在且 revision 相同,将按 FORCE_REBUILD=1 重新构建并覆盖该 tag。"
+      return
+    fi
+    fail "目标镜像 $IMAGE_NAME 已存在且 revision 相同。请使用 start 启动已有镜像,或设置 FORCE_REBUILD=1 强制重建。"
+  fi
+
+  fail "目标镜像 $IMAGE_NAME 已存在,但 revision=$existing_revision 与当前 hash=$GIT_COMMIT_HASH 不一致。请调大 IMAGE_TAG_LENGTH、换 tag,或先 rm-image。"
+}
+
+# 清理本地旧镜像:保留最近 retention_count 个(按创建时间),删除其余同 repository 镜像
+cleanup_old_images() {
+  local image_name="$1" retention_count="$2"
+  if [ "$retention_count" = "0" ]; then
+    echo "跳过本地镜像清理: IMAGE_RETENTION_COUNT=0"
+    return
+  fi
+
+  local repository
+  if ! repository="$(image_repository_from_name "$image_name")" || [ -z "$repository" ]; then
+    warn "无法从 IMAGE_NAME=$image_name 安全解析 repository,跳过本地镜像清理。"
+    return
+  fi
+
+  local image_list_file sorted_file
+  image_list_file="$(mktemp)"
+  sorted_file="$(mktemp)"
+  trap 'rm -f "$image_list_file" "$sorted_file"; trap - RETURN' RETURN
+
+  if ! docker image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}' > "$image_list_file"; then
+    warn "无法列出 repository=$repository 的本地镜像,跳过清理。"
+    return
+  fi
+
+  local repo tag image_id created
+  while IFS=$'\t' read -r repo tag image_id; do
+    [ -z "$repo" ] || [ -z "$tag" ] || [ -z "$image_id" ] || [ "$tag" = "<none>" ] && continue
+    if ! created="$(docker image inspect --format '{{.Created}}' "$image_id" 2>/dev/null)" || [ -z "$created" ]; then
+      continue
+    fi
+    printf "%s\t%s:%s\n" "$created" "$repo" "$tag" >> "$sorted_file"
+  done < "$image_list_file"
+
+  local index=0 image_ref
+  while IFS=$'\t' read -r created image_ref; do
+    [ -z "$image_ref" ] && continue
+    index=$((index + 1))
+    [ "$index" -le "$retention_count" ] && continue
+    if docker image rm "$image_ref"; then
+      echo "已删除旧镜像: $image_ref"
+    else
+      warn "删除旧镜像失败,可能仍被其他容器引用: $image_ref"
+    fi
+  done < <(sort -r "$sorted_file")
+
+  rm -f "$image_list_file" "$sorted_file"
+  trap - RETURN
+}
+
+# 适配容器配置:确保 config.yaml 存在,并把 server.host 改为 0.0.0.0(容器需监听全部接口)
+adapt_container_config() {
+  local config_dir="$DATA_ROOT/config"
+  local config_file="$config_dir/config.yaml"
+  mkdir -p "$config_dir"
+
+  # 若不存在,从仓库模板拷贝一份
+  if [ ! -f "$config_file" ]; then
+    if [ -f "$REPO_ROOT/config.example.yaml" ]; then
+      cp "$REPO_ROOT/config.example.yaml" "$config_file"
+      echo "已从模板生成 $config_file,请编辑设置 server.password 等值。"
+    else
+      fail "缺少 $REPO_ROOT/config.example.yaml 模板,无法生成容器配置。"
+    fi
+  fi
+
+  if [ "${SKIP_CONFIG_ADAPT:-}" = "1" ]; then
+    warn "SKIP_CONFIG_ADAPT=1,跳过自动修改 server.host。请确保 config.yaml 中 host=0.0.0.0,否则容器外无法访问。"
+    return
+  fi
+
+  # 用 sed 把 server.host 改为 0.0.0.0。匹配 server 段下缩进的 host: 行。
+  # 仅替换第一个匹配(awk 精确处理 server 段)。
+  if ! awk '
+    BEGIN { in_server=0; changed=0 }
+    /^[[:space:]]*#/ { print; next }
+    /^[[:space:]]*server:[[:space:]]*$/ { in_server=1; print; next }
+    /^[[:space:]]*[A-Za-z_]+:[[:space:]]*$/ { if (in_server && !changed) in_server=0; print; next }
+    in_server && !changed && /^[[:space:]]*host:[[:space:]]*/ {
+      sub(/host:[[:space:]]*.*/, "host: 0.0.0.0")
+      changed=1
+    }
+    { print }
+  ' "$config_file" > "$config_file.tmp"; then
+    rm -f "$config_file.tmp"
+    warn "自动修改 server.host 失败,请手动确保 config.yaml 中 server.host=0.0.0.0。"
+    return
+  fi
+  mv "$config_file.tmp" "$config_file"
+}
+
+# 检查容器是否运行
+container_is_running() {
+  local running
+  running="$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" || return 1
+  [ "$running" = "true" ]
+}
+
+# 打印容器最近 80 条日志到 stderr(诊断用)
+print_container_logs() {
+  [ -z "$1" ] && return
+  echo "最近容器日志:" >&2
+  docker logs --tail 80 "$1" >&2 || warn "无法读取容器日志: $1"
+}
+
+# 等待容器内服务就绪:轮询 STARTUP_READY_URL,超时或容器退出则失败
+wait_for_startup_ready() {
+  local container_id="$1"
+  local deadline=$((SECONDS + STARTUP_READY_TIMEOUT_SECONDS))
+
+  while true; do
+    if ! container_is_running "$container_id"; then
+      print_container_logs "$container_id"
+      fail "容器未保持 running 状态,跳过旧镜像清理。"
+    fi
+
+    if curl -fsS --max-time "$STARTUP_READY_REQUEST_TIMEOUT_SECONDS" "$STARTUP_READY_URL" >/dev/null 2>&1; then
+      echo "服务已就绪: $STARTUP_READY_URL"
+      return
+    fi
+
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      print_container_logs "$container_id"
+      fail "等待服务就绪超时: $STARTUP_READY_URL。跳过旧镜像清理。"
+    fi
+
+    sleep "$STARTUP_READY_INTERVAL_SECONDS"
+  done
+}
+
+# 启动 Docker 容器
+start_container() {
+  local require_image_check="${1:-1}"
+  validate_startup_probe_config
+
+  if [ "$require_image_check" = "1" ] && ! docker_image_exists "$IMAGE_NAME"; then
+    fail "镜像不存在: $IMAGE_NAME。请先 deploy 构建,或传入已有 IMAGE_TAG/IMAGE_NAME。"
+  fi
+
+  # 准备宿主机持久化目录
+  mkdir -p "$DATA_ROOT/creds" "$DATA_ROOT/logs"
+  adapt_container_config
+
+  # 删除同名旧容器
+  if [ "$(docker ps -aq -f "name=^/${CONTAINER_NAME}$")" ]; then
+    docker rm -f "$CONTAINER_NAME"
+  fi
+
+  local run_output
+  if ! run_output="$(
+    docker run -d \
+      --name "$CONTAINER_NAME" \
+      -p "${HOST_PORT}:${CONTAINER_PORT}" \
+      -v "$DATA_ROOT/config:/app/config" \
+      -v "$DATA_ROOT/creds:/app/.codebuddy_creds" \
+      -v "$DATA_ROOT/logs:/app/logs" \
+      "$IMAGE_NAME" 2>&1
+  )"; then
+    printf "%s\n" "$run_output" >&2
+    print_container_logs "$CONTAINER_NAME"
+    fail "docker run 失败,跳过旧镜像清理。"
+  fi
+  local container_id
+  container_id="$(trim_value "$run_output")"
+
+  wait_for_startup_ready "$container_id"
+  echo "CodeBuddy2API 已启动: http://127.0.0.1:${HOST_PORT}"
+  echo "  OpenAI:    http://127.0.0.1:${HOST_PORT}/codebuddy/v1"
+  echo "  Anthropic: http://127.0.0.1:${HOST_PORT}/codebuddy"
+}
+
+# deploy 子命令:构建镜像并启动,清理旧镜像
+command_deploy() {
+  cd "$REPO_ROOT"
+
+  GIT_COMMIT_HASH="$(resolve_git_commit_hash)"
+  check_dirty_worktree
+  validate_retention_count
+  validate_image_tag_length
+
+  local default_tag
+  if [ -n "$GIT_COMMIT_HASH" ]; then
+    default_tag="${GIT_COMMIT_HASH:0:$IMAGE_TAG_LENGTH}"
+  else
+    default_tag="local"
+  fi
+  resolve_image_name "$default_tag"
+  ensure_deploy_target_can_be_built
+
+  docker build \
+    -f Dockerfile \
+    --build-arg "${BUILD_ARG_NAME}=${GIT_COMMIT_HASH}" \
+    -t "$IMAGE_NAME" \
+    .
+
+  start_container 0
+  cleanup_old_images "$IMAGE_NAME" "$IMAGE_RETENTION_COUNT"
+}
+
+# start 子命令:用已有镜像启动(不构建、不清理)
+command_start() {
+  resolve_image_name ""
+  start_container 1
+}
+
+# images 子命令:列出 repository 下的本地镜像(含 revision)
+command_images() {
+  local repository
+  if ! repository="$(repository_for_images_command)" || [ -z "$repository" ]; then
+    fail "无法解析镜像 repository。请设置 IMAGE_REPOSITORY,或传入可解析的 IMAGE_NAME。"
+  fi
+
+  printf "%-60s %-16s %-30s %s\n" "IMAGE" "IMAGE ID" "CREATED" "REVISION"
+  local repo tag image_id created revision
+  while IFS=$'\t' read -r repo tag image_id; do
+    [ -z "$repo" ] || [ -z "$tag" ] || [ -z "$image_id" ] || [ "$tag" = "<none>" ] && continue
+    created="$(docker_image_created "$image_id")"
+    revision="$(docker_image_revision "$image_id" || true)"
+    printf "%-60s %-16s %-30s %s\n" "$repo:$tag" "$image_id" "$created" "${revision:-<none>}"
+  done < <(docker image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}')
+}
+
+# rm-image 子命令:删除指定镜像
+command_rm_image() {
+  resolve_image_name ""
+  if docker image rm "$IMAGE_NAME"; then
+    echo "已删除镜像: $IMAGE_NAME"
+    return
+  fi
+  fail "删除镜像失败,可能仍被容器引用: $IMAGE_NAME"
+}
+
+# 无子命令时打印用法
+if [ -z "$COMMAND" ]; then
+  usage
+  exit 2
+fi
+
+# 子命令分发
+case "$COMMAND" in
+  help | -h | --help)
+    usage
+    exit 0
+    ;;
+  deploy | start | images | rm-image)
+    shift
+    if [ "$#" -gt 0 ]; then
+      usage
+      fail "不支持额外参数: $*"
+    fi
+    "command_${COMMAND//-/_}"
+    ;;
+  *)
+    usage
+    fail "未知命令: $COMMAND"
+    ;;
+esac
