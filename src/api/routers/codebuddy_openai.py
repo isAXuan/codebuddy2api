@@ -7,7 +7,12 @@ from typing import List, Optional, cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from src.api.deps import authenticate, get_api_client, get_token_manager, get_usage_stats
+from src.api.deps import (
+    authenticate,
+    get_api_client,
+    get_chat_service,
+    get_token_manager,
+)
 from src.core.config import get_available_models as _get_available_models
 from src.core.logging import log_request, log_response, logger
 from src.domain.openai import (
@@ -18,9 +23,7 @@ from src.domain.openai import (
 )
 from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
-from src.request_processor import CredentialManager, RequestProcessor
-from src.stream_handler import CodeBuddyStreamService
-from src.usage_stats_manager import UsageStatsManager
+from src.services.chat_service import ChatService
 
 router = APIRouter()
 
@@ -48,10 +51,9 @@ async def chat_completions(
     x_conversation_request_id: Optional[str] = Header(None, alias="X-Conversation-Request-ID"),
     x_conversation_message_id: Optional[str] = Header(None, alias="X-Conversation-Message-ID"),
     x_request_id: Optional[str] = Header(None, alias="X-Request-ID"),
-    token_manager: CodeBuddyTokenManager = Depends(get_token_manager),
     api_client: CodeBuddyAPIClient = Depends(get_api_client),
-    usage_stats: UsageStatsManager = Depends(get_usage_stats),
-    _token: str = Depends(authenticate)
+    chat: ChatService = Depends(get_chat_service),
+    _token: str = Depends(authenticate),
 ):
     try:
         try:
@@ -59,9 +61,8 @@ async def chat_completions(
         except Exception as e:
             return _error_response(400, f"Invalid JSON request body: {str(e)}", "invalid_request_error")
 
-        chat_request = RequestProcessor.parse_and_validate_request(raw_body)
-
-        credential = await CredentialManager.get_valid_credential(token_manager)
+        chat_request = chat.parse_request(raw_body)
+        credential = await chat.select_credential()
 
         headers = api_client.generate_codebuddy_headers(
             bearer_token=cast(str, credential.get('bearer_token')),
@@ -72,19 +73,17 @@ async def chat_completions(
             request_id=x_request_id
         )
 
-        payload = RequestProcessor.prepare_payload(chat_request)
-        usage_stats.record_model_usage(payload.get("model", "unknown"))
+        payload = chat.prepare_payload(chat_request)
+        chat.record_model_usage(payload.get("model", "unknown"))
 
         log_request("openai", payload, payload.get("model", "unknown"), chat_request.stream)
 
-        service = CodeBuddyStreamService()
-
         if chat_request.stream:
-            return await service.handle_stream_response(payload, headers)
-        else:
-            result = await service.handle_non_stream_response(payload, headers)
-            log_response("openai", payload.get("model", "unknown"), False, "ok", body=result)
-            return result
+            return await chat.dispatch(chat_request, payload, headers)
+
+        result = await chat.dispatch(chat_request, payload, headers)
+        log_response("openai", payload.get("model", "unknown"), False, "ok", body=result)
+        return result
 
     except HTTPException as e:
         log_response("openai", "unknown", False, "error", error=str(e.detail))

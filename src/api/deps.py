@@ -10,6 +10,7 @@ from src.core.config import get_server_password
 from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
 from src.services.auth_flow import AuthFlowService
+from src.services.chat_service import ChatService
 from src.usage_stats_manager import UsageStatsManager
 
 security = HTTPBearer(auto_error=False)
@@ -79,3 +80,18 @@ def get_auth_flow(request: Request) -> AuthFlowService:
     shared across requests — see docs/structure-refactor/03-key-splits.md §2.2.
     """
     return request.app.state.auth_flow
+
+
+def get_chat_service(
+    token_manager: CodeBuddyTokenManager = Depends(get_token_manager),
+    api_client: CodeBuddyAPIClient = Depends(get_api_client),
+    stats: UsageStatsManager = Depends(get_usage_stats),
+) -> ChatService:
+    """Build a fresh per-request ChatService.
+
+    ChatService is stateless (no per-request mutable fields). The aggregator
+    that does hold per-request state is created inside the streaming /
+    blocking methods, never stored on the service. See
+    docs/structure-refactor/03-key-splits.md §3.0.
+    """
+    return ChatService(token_manager, api_client, stats)
