@@ -141,7 +141,10 @@ def _migrate_legacy_json() -> None:
             _LEGACY_CONFIG_JSON_PATH.rename(backup)
             print(f"Failed to migrate config.json ({e}); renamed to {backup}. A default config.yaml will be generated.")
         except OSError:
-            print(f"Failed to migrate config.json ({e}) and could not rename it. A default config.yaml will be generated.")
+            print(
+                f"Failed to migrate config.json ({e}) and could not rename it. "
+                "A default config.yaml will be generated."
+            )
 
 
 def _ensure_config_file() -> None:
@@ -203,7 +206,7 @@ def _flat_to_nested(flat: Dict[str, Any]) -> Dict[str, Any]:
             elif flat_key == "CODEBUDDY_PASSWORD":
                 typed = value if value not in (None, "") else None
             elif expected_type is bool:
-                typed = str(value).lower() in ("true", "1", "t", "y", "yes")
+                typed = str(value).lower() in ("true", "1", "t", "y", "yes", "on")
             elif expected_type is int:
                 typed = int(value)
             elif expected_type is float:
@@ -344,7 +347,7 @@ def update_settings(new_settings: Dict[str, Any]) -> None:
             elif flat_key == "CODEBUDDY_PASSWORD":
                 typed_value = value if value not in (None, "") else None
             elif expected_type is bool:
-                typed_value = str(value).lower() in ("true", "1", "t", "y", "yes")
+                typed_value = str(value).lower() in ("true", "1", "t", "y", "yes", "on")
             elif expected_type is int:
                 typed_value = int(value)
             elif expected_type is float:
