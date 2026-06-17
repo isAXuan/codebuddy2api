@@ -1,184 +1,353 @@
 """
-Configuration management for CodeBuddy2API
+Configuration management for CodeBuddy2API.
 
-Implements a multi-layered configuration system with hot-reloading.
-Priority order:
-1. In-memory config (for hot-settings from the UI)
-2. config.json file (for persisted user overrides)
-3. Environment variables (for deployment, e.g., Docker)
-4. Hard-coded defaults
+Single source of truth: ``config/config.yaml`` (a copy of the checked-in
+``config.example.yaml`` is created on first run). Environment variables are
+no longer used.
+
+Layers (later overrides earlier):
+1. Hard-coded defaults (DEFAULT_CONFIG)
+2. config/config.yaml (persisted user overrides, also written by the UI)
+
+The UI Settings API keeps speaking the legacy flat ``CODEBUDDY_*`` keys so
+the frontend and existing call sites need no changes; this module translates
+between the flat keys and the nested YAML structure internally.
 """
 import json
-import os
-from typing import Any, Callable, Dict, Optional, cast
+import shutil
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-from src.core.logging import logger
+import yaml
 
-# --- Private State ---
-_config_cache: Dict[str, Any] = {}
-_CONFIG_JSON_PATH = 'config/config.json'  # Use a path inside a directory
+LOG_DIR = Path("logs")
+LOG_DIR.mkdir(exist_ok=True)
 
-_DEFAULT_CONFIG = {
-    "CODEBUDDY_HOST": "127.0.0.1",
-    "CODEBUDDY_PORT": 8111,
-    "CODEBUDDY_PASSWORD": None,
-    "CODEBUDDY_API_ENDPOINT": "https://www.codebuddy.cn",
-    "CODEBUDDY_CREDS_DIR": ".codebuddy_creds",
-    "CODEBUDDY_LOG_LEVEL": "INFO",
-    "CODEBUDDY_MODELS": (
-        "custom:cd-sonnet-4.6,custom:cd-opus-4.7,glm-5.1,glm-5.0,glm-5.0-turbo,glm-5v-turbo,"
-        "glm-4.7,minimax-m3-pay,minimax-m2.7,kimi-k2.6,hy3-preview,"
-        "deepseek-v4-pro,deepseek-v4-flash,deepseek-v3-2-volc"
-    ),
-    "CODEBUDDY_ROTATION_COUNT": 1,
-    "CODEBUDDY_SSL_VERIFY": "false",
-    "CODEBUDDY_CLI_VERSION": "1.0.8",
-    "CODEBUDDY_DEFAULT_USER_ID": "b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b",
-    "CODEBUDDY_REQUEST_TIMEOUT": 300,
-    "CODEBUDDY_CONNECT_TIMEOUT": 30,
+# --- Paths ---
+_CONFIG_YAML_PATH = Path("config/config.yaml")
+_CONFIG_EXAMPLE_PATH = Path("config.example.yaml")
+_LEGACY_CONFIG_JSON_PATH = Path("config/config.json")
+
+# --- Default nested config (mirrors config.example.yaml) ---
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "server": {
+        "host": "127.0.0.1",
+        "port": 8111,
+        "password": None,
+    },
+    "codebuddy": {
+        "api_endpoint": "https://www.codebuddy.cn",
+        "creds_dir": ".codebuddy_creds",
+        "cli_version": "1.0.8",
+        "default_user_id": "b5be3a67-237e-4ee6-9b9a-0b9ecd7b454b",
+        "models": [
+            "cd-sonnet-4.6", "glm-5.1", "glm-5.0", "glm-5.0-turbo", "glm-5v-turbo",
+            "glm-4.7", "minimax-m3-pay", "minimax-m2.7", "kimi-k2.6", "hy3-preview",
+            "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v3-2-volc",
+        ],
+        "credential_rotation_count": 1,
+    },
+    "http": {
+        "ssl_verify": False,
+        "request_timeout": 300,
+        "connect_timeout": 30,
+    },
+    "logging": {
+        "level": "INFO",
+        "rotation": "10 MB",
+        "retention": "3 days",
+        "compression": "gz",
+    },
 }
 
-# --- Core Functions ---
+# --- Flat <-> nested key mapping (UI compatibility layer) ---
+# Flat keys are the legacy CODEBUDDY_* names used by the Settings API.
+_FLAT_KEY_MAP: Dict[str, tuple] = {
+    "CODEBUDDY_HOST": ("server", "host"),
+    "CODEBUDDY_PORT": ("server", "port"),
+    "CODEBUDDY_PASSWORD": ("server", "password"),
+    "CODEBUDDY_API_ENDPOINT": ("codebuddy", "api_endpoint"),
+    "CODEBUDDY_CREDS_DIR": ("codebuddy", "creds_dir"),
+    "CODEBUDDY_CLI_VERSION": ("codebuddy", "cli_version"),
+    "CODEBUDDY_DEFAULT_USER_ID": ("codebuddy", "default_user_id"),
+    "CODEBUDDY_MODELS": ("codebuddy", "models"),
+    "CODEBUDDY_ROTATION_COUNT": ("codebuddy", "credential_rotation_count"),
+    "CODEBUDDY_SSL_VERIFY": ("http", "ssl_verify"),
+    "CODEBUDDY_REQUEST_TIMEOUT": ("http", "request_timeout"),
+    "CODEBUDDY_CONNECT_TIMEOUT": ("http", "connect_timeout"),
+    "CODEBUDDY_LOG_LEVEL": ("logging", "level"),
+    "CODEBUDDY_LOG_ROTATION": ("logging", "rotation"),
+    "CODEBUDDY_LOG_RETENTION": ("logging", "retention"),
+    "CODEBUDDY_LOG_COMPRESSION": ("logging", "compression"),
+}
 
-def load_config():
-    """
-    Loads configuration from all sources into the in-memory cache.
-    This should be called once at application startup.
-    """
+# Per-flat-key type for casting values coming from the UI (always strings)
+_FLAT_KEY_TYPES: Dict[str, type] = {
+    "CODEBUDDY_HOST": str,
+    "CODEBUDDY_PORT": int,
+    "CODEBUDDY_PASSWORD": type(None),
+    "CODEBUDDY_API_ENDPOINT": str,
+    "CODEBUDDY_CREDS_DIR": str,
+    "CODEBUDDY_CLI_VERSION": str,
+    "CODEBUDDY_DEFAULT_USER_ID": str,
+    "CODEBUDDY_MODELS": str,  # comma-separated string in flat form
+    "CODEBUDDY_ROTATION_COUNT": int,
+    "CODEBUDDY_SSL_VERIFY": bool,
+    "CODEBUDDY_REQUEST_TIMEOUT": int,
+    "CODEBUDDY_CONNECT_TIMEOUT": int,
+    "CODEBUDDY_LOG_LEVEL": str,
+    "CODEBUDDY_LOG_ROTATION": str,
+    "CODEBUDDY_LOG_RETENTION": str,
+    "CODEBUDDY_LOG_COMPRESSION": str,
+}
+
+# --- Private state ---
+_config_cache: Dict[str, Any] = {}
+
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Recursively merge override into base, returning a new dict."""
+    result = {k: (v.copy() if isinstance(v, dict) else v) for k, v in base.items()}
+    for k, v in override.items():
+        if k in result and isinstance(result[k], dict) and isinstance(v, dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = v
+    return result
+
+
+def _migrate_legacy_json() -> None:
+    """One-time migration: config/config.json -> config/config.yaml."""
+    if not _LEGACY_CONFIG_JSON_PATH.exists() or _CONFIG_YAML_PATH.exists():
+        return
+    try:
+        with open(_LEGACY_CONFIG_JSON_PATH, "r", encoding="utf-8") as f:
+            legacy = json.loads(f.read() or "{}")
+        nested = _flat_to_nested(legacy)
+        merged = _deep_merge(DEFAULT_CONFIG, nested)
+        _CONFIG_YAML_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(_CONFIG_YAML_PATH, "w", encoding="utf-8") as f:
+            f.write("# Migrated from config/config.json by CodeBuddy2API.\n")
+            yaml.safe_dump(merged, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+        _LEGACY_CONFIG_JSON_PATH.unlink()
+        print(f"Migrated legacy config.json -> {_CONFIG_YAML_PATH}")
+    except Exception as e:  # noqa: BLE001
+        print(f"Warning: failed to migrate legacy config.json: {e}")
+
+
+def _ensure_config_file() -> None:
+    """Create config/config.yaml from the example template if missing."""
+    if _CONFIG_YAML_PATH.exists():
+        return
+    _CONFIG_YAML_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if _CONFIG_EXAMPLE_PATH.exists():
+        shutil.copyfile(_CONFIG_EXAMPLE_PATH, _CONFIG_YAML_PATH)
+        print(f"Created {_CONFIG_YAML_PATH} from {_CONFIG_EXAMPLE_PATH}. Edit it to set your values.")
+    else:
+        # Fallback if the template is somehow missing: write defaults.
+        with open(_CONFIG_YAML_PATH, "w", encoding="utf-8") as f:
+            yaml.safe_dump(DEFAULT_CONFIG, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+        print(f"Created {_CONFIG_YAML_PATH} with default values.")
+
+
+def load_config() -> None:
+    """Load configuration from YAML into the in-memory cache. Call once at startup."""
     global _config_cache
 
-    config = _DEFAULT_CONFIG.copy()
+    _migrate_legacy_json()
+    _ensure_config_file()
 
+    config = DEFAULT_CONFIG
     try:
-        from dotenv import load_dotenv
-        load_dotenv()
-        logger.info("Loaded environment variables from .env file.")
-    except ImportError:
-        logger.warning("python-dotenv not installed, skipping .env file loading.")
-
-    for key in config:
-        env_value = os.getenv(key)
-        if env_value is not None:
-            config[key] = env_value
-
-    if os.path.exists(_CONFIG_JSON_PATH):
-        try:
-            with open(_CONFIG_JSON_PATH, 'r', encoding='utf-8') as f:
-                content = f.read()
-                if content:
-                    persisted_config = json.loads(content)
-                    config.update(persisted_config)
-                    logger.info(f"Loaded and merged persisted settings from {_CONFIG_JSON_PATH}.")
-        except Exception as e:
-            logger.error(f"Error loading {_CONFIG_JSON_PATH}: {e}")
+        with open(_CONFIG_YAML_PATH, "r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f) or {}
+        config = _deep_merge(DEFAULT_CONFIG, loaded)
+    except Exception as e:  # noqa: BLE001
+        print(f"Error loading {_CONFIG_YAML_PATH}: {e}. Using defaults.")
 
     _config_cache = config
-    logger.info("Configuration loaded successfully.")
+    print("Configuration loaded successfully.")
 
 
-def _get_config_value(key: str) -> Any:
-    return _config_cache.get(key, _DEFAULT_CONFIG.get(key))
-
-def _update_config_value(key: str, value: Any):
-    global _config_cache
-    _config_cache[key] = value
-    # Downgrade to debug to avoid verbose logging in production
-    logger.debug(f"Hot-reloaded setting '{key}' to new value.")
+def _get(section: str, key: str, default: Any = None) -> Any:
+    return _config_cache.get(section, {}).get(key, default)
 
 
-def save_config_to_json():
-    """
-    Saves the entire current in-memory configuration to config.json.
-    This is simpler and more robust, ensuring a complete snapshot is always saved.
-    This will create the file if it doesn't exist.
-    """
+def _set(section: str, key: str, value: Any) -> None:
+    _config_cache.setdefault(section, {})[key] = value
+
+
+# --- Flat <-> nested conversion (for the UI Settings API) ---
+
+def _flat_to_nested(flat: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert flat CODEBUDDY_* keys to the nested YAML structure, casting to proper types."""
+    nested: Dict[str, Any] = {}
+    for flat_key, value in flat.items():
+        if flat_key not in _FLAT_KEY_MAP:
+            continue
+        section, key = _FLAT_KEY_MAP[flat_key]
+        expected_type = _FLAT_KEY_TYPES.get(flat_key, str)
+        try:
+            if flat_key == "CODEBUDDY_MODELS":
+                typed = [m.strip() for m in str(value).split(",") if m.strip()] if value else []
+            elif flat_key == "CODEBUDDY_PASSWORD":
+                typed = value if value not in (None, "") else None
+            elif expected_type is bool:
+                typed = str(value).lower() in ("true", "1", "t", "y", "yes")
+            elif expected_type is int:
+                typed = int(value)
+            elif expected_type is float:
+                typed = float(value)
+            else:
+                typed = str(value)
+        except (ValueError, TypeError):
+            typed = value
+        nested.setdefault(section, {})[key] = typed
+    return nested
+
+
+def _nested_to_flat(nested: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert the nested YAML structure to flat CODEBUDDY_* keys."""
+    flat: Dict[str, Any] = {}
+    for flat_key, (section, key) in _FLAT_KEY_MAP.items():
+        value = nested.get(section, {}).get(key)
+        if flat_key == "CODEBUDDY_MODELS":
+            flat[flat_key] = ",".join(value) if isinstance(value, list) else (value or "")
+        else:
+            flat[flat_key] = value if value is not None else ""
+    return flat
+
+
+def save_config_to_yaml() -> None:
+    """Persist the entire in-memory config back to config.yaml (full overwrite)."""
     try:
-        # Ensure the directory exists before writing the file
-        config_dir = os.path.dirname(_CONFIG_JSON_PATH)
-        if not os.path.exists(config_dir):
-            os.makedirs(config_dir)
-            logger.info(f"Created config directory at {config_dir}")
-
-        with open(_CONFIG_JSON_PATH, 'w', encoding='utf-8') as f:
-            # Only save keys that are part of the original default config
-            # to avoid saving runtime-only variables.
-            config_to_save = {key: _config_cache.get(key) for key in _DEFAULT_CONFIG}
-            json.dump(config_to_save, f, indent=4)
-        logger.info(f"Settings successfully persisted to {_CONFIG_JSON_PATH}.")
-    except Exception as e:
-        logger.error(f"Failed to save config to {_CONFIG_JSON_PATH}: {e}")
+        _CONFIG_YAML_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(_CONFIG_YAML_PATH, "w", encoding="utf-8") as f:
+            f.write("# Auto-generated by CodeBuddy2API. Edit config.example.yaml for commented template.\n")
+            yaml.safe_dump(_config_cache, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"Failed to save config to {_CONFIG_YAML_PATH}: {e}")
         raise
 
-# --- Public Getter Functions ---
+
+# --- Public getters ---
 
 def get_active_config() -> Dict[str, Any]:
-    return {key: _config_cache.get(key) for key in _DEFAULT_CONFIG}
+    """Return the flat KEY->value dict (for the Settings UI)."""
+    return _nested_to_flat(_config_cache)
+
 
 def get_server_host() -> str:
-    return str(_get_config_value("CODEBUDDY_HOST"))
+    return str(_get("server", "host", "127.0.0.1"))
+
 
 def get_server_port() -> int:
-    return int(_get_config_value("CODEBUDDY_PORT"))
+    return int(_get("server", "port", 8111))
+
 
 def get_server_password() -> Optional[str]:
-    return _get_config_value("CODEBUDDY_PASSWORD")
+    return _get("server", "password", None)
+
 
 def get_codebuddy_api_endpoint() -> str:
-    return str(_get_config_value("CODEBUDDY_API_ENDPOINT"))
+    return str(_get("codebuddy", "api_endpoint", "https://www.codebuddy.cn"))
+
 
 def get_codebuddy_creds_dir() -> str:
-    return str(_get_config_value("CODEBUDDY_CREDS_DIR"))
+    return str(_get("codebuddy", "creds_dir", ".codebuddy_creds"))
+
 
 def get_log_level() -> str:
-    return str(_get_config_value("CODEBUDDY_LOG_LEVEL")).upper()
+    return str(_get("logging", "level", "INFO")).upper()
 
-def get_available_models() -> list:
-    models_str = str(_get_config_value("CODEBUDDY_MODELS"))
-    return [model.strip() for model in models_str.split(",")]
+
+def get_log_rotation() -> str:
+    return str(_get("logging", "rotation", "10 MB"))
+
+
+def get_log_retention() -> str:
+    return str(_get("logging", "retention", "3 days"))
+
+
+def get_log_compression() -> Optional[str]:
+    value = _get("logging", "compression", "gz")
+    if value in (None, "", "null", "none"):
+        return None
+    return str(value)
+
+
+def get_available_models() -> List[str]:
+    models = _get("codebuddy", "models", [])
+    if isinstance(models, str):
+        return [m.strip() for m in models.split(",") if m.strip()]
+    return list(models) if models else []
+
 
 def get_rotation_count() -> int:
-    return int(_get_config_value("CODEBUDDY_ROTATION_COUNT"))
+    return int(_get("codebuddy", "credential_rotation_count", 1))
+
 
 def get_ssl_verify() -> bool:
-    return str(_get_config_value("CODEBUDDY_SSL_VERIFY")).lower() == "true"
+    value = _get("http", "ssl_verify", False)
+    return str(value).lower() == "true" if isinstance(value, str) else bool(value)
+
 
 def get_cli_version() -> str:
-    return str(_get_config_value("CODEBUDDY_CLI_VERSION"))
+    return str(_get("codebuddy", "cli_version", "1.0.8"))
+
 
 def get_default_user_id() -> str:
-    return str(_get_config_value("CODEBUDDY_DEFAULT_USER_ID"))
+    return str(_get("codebuddy", "default_user_id", ""))
+
 
 def get_request_timeout() -> float:
-    return float(_get_config_value("CODEBUDDY_REQUEST_TIMEOUT"))
+    return float(_get("http", "request_timeout", 300))
+
 
 def get_connect_timeout() -> float:
-    return float(_get_config_value("CODEBUDDY_CONNECT_TIMEOUT"))
+    return float(_get("http", "connect_timeout", 30))
 
-# --- Public Setter for Hot-Reload ---
 
-def update_settings(new_settings: Dict[str, Any]):
-    """Updates the live config and persists it to config.json."""
-    for key, value in new_settings.items():
-        if key in _config_cache:
-            original_type = type(_DEFAULT_CONFIG.get(key, value))
-            try:
-                if original_type is bool:
-                    typed_value: Any = str(value).lower() in ('true', '1', 't', 'y', 'yes')
-                elif original_type is type(None):
-                    typed_value = value
-                else:
-                    caster = cast(Callable[[Any], Any], original_type)
-                    typed_value = caster(value)
-                _update_config_value(key, typed_value)
-            except (ValueError, TypeError):
-                logger.warning(f"Could not cast new value for '{key}' to {original_type}. Using as string.")
-                _update_config_value(key, value)
+# --- Public setter for hot-reload (flat keys, UI-facing) ---
 
-    save_config_to_json()
+# Keys whose change requires rebuilding the loguru handlers.
+_LOG_HANDLER_KEYS = {
+    "CODEBUDDY_LOG_LEVEL", "CODEBUDDY_LOG_ROTATION",
+    "CODEBUDDY_LOG_RETENTION", "CODEBUDDY_LOG_COMPRESSION",
+}
 
-# --- Initial Load ---
+
+def update_settings(new_settings: Dict[str, Any]) -> None:
+    """Update live config from flat keys and persist to config.yaml."""
+    for flat_key, value in new_settings.items():
+        if flat_key not in _FLAT_KEY_MAP:
+            continue
+        expected_type = _FLAT_KEY_TYPES.get(flat_key, str)
+        section, key = _FLAT_KEY_MAP[flat_key]
+        try:
+            if flat_key == "CODEBUDDY_MODELS":
+                typed_value: Any = [m.strip() for m in str(value).split(",") if m.strip()] if value else []
+            elif flat_key == "CODEBUDDY_PASSWORD":
+                typed_value = value if value not in (None, "") else None
+            elif expected_type is bool:
+                typed_value = str(value).lower() in ("true", "1", "t", "y", "yes")
+            elif expected_type is int:
+                typed_value = int(value)
+            elif expected_type is float:
+                typed_value = float(value)
+            else:
+                typed_value = str(value)
+            _set(section, key, typed_value)
+        except (ValueError, TypeError):
+            _set(section, key, value)
+
+    save_config_to_yaml()
+
+
+# --- Initial load ---
 load_config()
 
+# Apply log level now that config is loaded.
 from src.core.logging import apply_log_level  # noqa: E402
 
 apply_log_level(get_log_level())

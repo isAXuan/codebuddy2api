@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.api.deps import authenticate, get_usage_stats
-from src.core.config import get_active_config, get_log_level, update_settings
+from src.core.config import _LOG_HANDLER_KEYS, get_active_config, get_log_level, update_settings
 from src.core.http_client import rebuild_http_client
 from src.core.logging import apply_log_level, logger
 
@@ -19,7 +19,10 @@ SETTING_LABELS = {
     "CODEBUDDY_PASSWORD": "API 服务访问密码",
     "CODEBUDDY_API_ENDPOINT": "CodeBuddy 官方API端点",
     "CODEBUDDY_CREDS_DIR": "凭证文件目录",
-    "CODEBUDDY_LOG_LEVEL": "日志级别",
+    "CODEBUDDY_LOG_LEVEL": "日志级别 (DEBUG/INFO/WARNING/ERROR/CRITICAL)",
+    "CODEBUDDY_LOG_ROTATION": "日志轮转大小 (如 10 MB)",
+    "CODEBUDDY_LOG_RETENTION": "日志保留时长 (如 3 days / 1 week / 10)",
+    "CODEBUDDY_LOG_COMPRESSION": "日志压缩格式 (gz/zip/bz2/xz,留空不压缩)",
     "CODEBUDDY_MODELS": "可用模型列表 (逗号分隔)",
     "CODEBUDDY_ROTATION_COUNT": "凭证轮换频率 (N次请求/凭证，设为0关闭轮换)",
     "CODEBUDDY_SSL_VERIFY": "SSL验证 (true/false，默认关闭)",
@@ -30,7 +33,6 @@ SETTING_LABELS = {
 }
 
 _HTTP_CLIENT_REBUILD_KEYS = {"CODEBUDDY_SSL_VERIFY", "CODEBUDDY_REQUEST_TIMEOUT", "CODEBUDDY_CONNECT_TIMEOUT"}
-_LOG_LEVEL_KEYS = {"CODEBUDDY_LOG_LEVEL"}
 
 class Settings(BaseModel):
     settings: Dict[str, Any]
@@ -57,7 +59,7 @@ async def save_settings(new_settings: Settings, _token: str = Depends(authentica
         if changed_keys & _HTTP_CLIENT_REBUILD_KEYS:
             await rebuild_http_client()
 
-        if changed_keys & _LOG_LEVEL_KEYS:
+        if changed_keys & _LOG_HANDLER_KEYS:
             apply_log_level(get_log_level())
 
         return {"message": "Settings saved and hot-reloaded successfully!"}
