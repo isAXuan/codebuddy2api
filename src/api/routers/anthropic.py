@@ -31,7 +31,7 @@ from src.services.protocol_converters import (
     make_message_start,
     make_message_stop,
 )
-from src.services.sse_stream import SSE_HEADERS, parse_sse_line
+from src.services.sse_stream import SSE_HEADERS, OpenAICompatibilityConverter, parse_sse_line
 from src.services.stats import UsageStatsManager
 
 router = APIRouter()
@@ -376,8 +376,6 @@ async def _handle_anthropic_stream(
             text_block_open = False
             tool_block_open = False
             tool_call_index_map: Dict[str, int] = {}
-
-            from .sse_utils import OpenAICompatibilityConverter
 
             async for chunk in response.aiter_text(chunk_size=8192):
                 if not chunk:

@@ -20,4 +20,4 @@ import web  # noqa: E402
 if __name__ == "__main__":
     c = Config()
     c.bind = ["127.0.0.1:8112"]
-    asyncio.run(serve(web.app, c))
+    asyncio.run(serve(web.app, c))  # type: ignore[arg-type]

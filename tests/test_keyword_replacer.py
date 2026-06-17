@@ -18,8 +18,8 @@ class TestApplyKeywordReplacement:
         assert "CodeBuddy Code" in result
 
     def test_non_string_input(self):
-        assert apply_keyword_replacement(42) == 42
-        assert apply_keyword_replacement(None) is None
+        assert apply_keyword_replacement(42) == 42  # type: ignore[arg-type]
+        assert apply_keyword_replacement(None) is None  # type: ignore[arg-type]
 
     def test_github_url_replaced(self):
         url = "https://github.com/anthropics/claude-code/issues"
@@ -38,6 +38,7 @@ class TestApplyKeywordReplacementToSystemMessage:
             {"type": "text", "text": "You are Claude assistant"}
         ]
         result = apply_keyword_replacement_to_system_message(content)
+        assert isinstance(result, list)
         assert "CodeBuddy" in result[0]["text"]
 
     def test_non_string_non_list(self):

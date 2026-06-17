@@ -45,6 +45,7 @@ class TestTokenManagerWithCredentials:
             }
             assert tm.add_credential_with_data(data, filename="test_cred.json")
             cred = await tm.get_next_credential()
+            assert cred is not None
             assert cred["bearer_token"] == "bt_abc"
 
     @pytest.mark.asyncio
@@ -71,6 +72,7 @@ class TestTokenManagerWithCredentials:
             tm.add_credential("token2", user_id="u2")
             await tm.set_manual_credential(1)
             cred = await tm.get_next_credential()
+            assert cred is not None
             assert cred["bearer_token"] == "token2"
 
     @pytest.mark.asyncio
