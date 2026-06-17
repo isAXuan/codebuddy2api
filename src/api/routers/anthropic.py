@@ -10,7 +10,19 @@ from typing import Any, Dict, Optional, cast
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .anthropic_adapter import (
+from src.api.deps import authenticate_anthropic, get_api_client, get_token_manager, get_usage_stats
+from src.core.http_client import get_http_client
+from src.core.logging import log_request, log_response, log_stream_chunk, logger
+from src.providers.codebuddy.api_client import CodeBuddyAPIClient
+from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
+from src.request_processor import CredentialManager  # shim re-export of ChatService.select_credential as static facade
+from src.services.chat_service import (
+    StreamResponseAggregator,
+    _replace_billing_header_system_prompt,
+    get_codebuddy_api_url,
+)
+from src.services.keyword_replacer import apply_keyword_replacement_to_system_message
+from src.services.protocol_converters import (
     make_anthropic_error,
     make_content_block_delta,
     make_content_block_start,
@@ -19,16 +31,8 @@ from .anthropic_adapter import (
     make_message_start,
     make_message_stop,
 )
-from .api.deps import authenticate_anthropic, get_api_client, get_token_manager, get_usage_stats
-from .core.http_client import get_http_client
-from .core.logging import log_request, log_response, log_stream_chunk, logger
-from .keyword_replacer import apply_keyword_replacement_to_system_message
-from .providers.codebuddy.api_client import CodeBuddyAPIClient
-from .providers.codebuddy.token_manager import CodeBuddyTokenManager
-from .request_processor import CredentialManager, _replace_billing_header_system_prompt
-from .sse_utils import SSE_HEADERS, parse_sse_line
-from .stream_handler import StreamResponseAggregator, get_codebuddy_api_url
-from .usage_stats_manager import UsageStatsManager
+from src.services.sse_stream import SSE_HEADERS, parse_sse_line
+from src.services.stats import UsageStatsManager
 
 router = APIRouter()
 

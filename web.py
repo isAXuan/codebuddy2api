@@ -7,18 +7,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.anthropic_router import router as anthropic_router
+from src.api.routers.anthropic import router as anthropic_router
 from src.api.routers.codebuddy_openai import router as codebuddy_router
+from src.api.routers.frontend import router as frontend_router
 from src.api.routers.oauth import router as codebuddy_auth_router
+from src.api.routers.settings import router as settings_router
 from src.core.config import get_server_host, get_server_port
 from src.core.http_client import lifecycle_manager
 from src.core.logging import logger
-from src.frontend_router import router as frontend_router
 from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
 from src.services.auth_flow import AuthFlowService
-from src.settings_router import router as settings_router
-from src.usage_stats_manager import UsageStatsManager
+from src.services.stats import UsageStatsManager
 
 
 @asynccontextmanager

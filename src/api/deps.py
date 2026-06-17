@@ -11,7 +11,7 @@ from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
 from src.services.auth_flow import AuthFlowService
 from src.services.chat_service import ChatService
-from src.usage_stats_manager import UsageStatsManager
+from src.services.stats import UsageStatsManager
 
 security = HTTPBearer(auto_error=False)
 

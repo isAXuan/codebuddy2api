@@ -1,6 +1,6 @@
 import json
 
-from src.anthropic_adapter import (
+from src.services.protocol_converters import (
     anthropic_response_to_openai,
     make_content_block_delta,
     make_content_block_start,

@@ -3,7 +3,7 @@ import tempfile
 import pytest
 
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
-from src.usage_stats_manager import UsageStatsManager
+from src.services.stats import UsageStatsManager
 
 
 class TestTokenManagerNoCredentials:

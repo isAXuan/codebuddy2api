@@ -1,4 +1,4 @@
-from src.keyword_replacer import apply_keyword_replacement, apply_keyword_replacement_to_system_message
+from src.services.keyword_replacer import apply_keyword_replacement, apply_keyword_replacement_to_system_message
 
 
 class TestApplyKeywordReplacement:

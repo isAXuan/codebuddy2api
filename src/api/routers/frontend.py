@@ -2,14 +2,18 @@
 Serves the frontend for CodeBuddy2API management interface.
 """
 import os
+from pathlib import Path
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
 router = APIRouter()
 
-# Get the absolute path to the admin interface file
-HTML_FILE_PATH = os.path.join(os.path.dirname(__file__), "..", "frontend", "admin.html")
+# Resolve frontend/admin.html against the repository root.
+# This file lives at src/api/routers/frontend.py — repo root is parents[3].
+# (It used to live at src/frontend_router.py where parents[1] was the root;
+#  step 7 of the structure refactor moved the file and adjusted this path.)
+HTML_FILE_PATH = str(Path(__file__).resolve().parents[3] / "frontend" / "admin.html")
 
 @router.get("/", response_class=FileResponse, include_in_schema=False)
 async def serve_frontend():

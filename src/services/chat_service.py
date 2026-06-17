@@ -32,17 +32,17 @@ from src.core.config import get_codebuddy_api_endpoint
 from src.core.http_client import get_http_client
 from src.core.logging import log_stream_chunk, logger
 from src.domain.openai import ChatCompletionRequest, OpenAIError, OpenAIErrorResponse
-from src.keyword_replacer import apply_keyword_replacement_to_system_message
 from src.providers.codebuddy.api_client import CodeBuddyAPIClient
 from src.providers.codebuddy.token_manager import CodeBuddyTokenManager
-from src.sse_utils import (
+from src.services.keyword_replacer import apply_keyword_replacement_to_system_message
+from src.services.sse_stream import (
     SSE_HEADERS,
     OpenAICompatibilityConverter,
     format_sse_error,
     parse_sse_line,
     validate_and_fix_tool_call_args,
 )
-from src.usage_stats_manager import UsageStatsManager
+from src.services.stats import UsageStatsManager
 
 # ---------------------------------------------------------------------------
 # URL + prompt helpers

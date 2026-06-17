@@ -6,11 +6,10 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.api.deps import authenticate, get_usage_stats
 from src.core.config import get_active_config, get_log_level, update_settings
-
-from .api.deps import authenticate, get_usage_stats
-from .core.http_client import rebuild_http_client
-from .core.logging import apply_log_level, logger
+from src.core.http_client import rebuild_http_client
+from src.core.logging import apply_log_level, logger
 
 router = APIRouter()
 
