@@ -9,7 +9,7 @@ FastAPI proxy service that wraps CodeBuddy's official API into an OpenAI-compati
 ```bash
 uv sync --extra dev     # install deps
 python web.py            # run dev server (Hypercorn ASGI)
-docker compose up --build  # run via Docker
+./run_docker_in_server.sh deploy  # build + run via Docker (tagged by git hash)
 ```
 
 Entry point is `web.py`. No separate dev/watch mode — just restart.
@@ -66,9 +66,11 @@ frontend/admin.html       → Single-file Web UI
 
 ## Docker
 
-- Volume mounts: `./config/config.yaml:/app/config/config.yaml` and `codebuddy-data:/app/data` (creds + logs)
-- On first run without a mounted config, the container auto-creates `/app/config/config.yaml` from the in-image `config.example.yaml`
-- For containers set `server.host: 0.0.0.0` and `codebuddy.creds_dir: /app/data/creds` in the YAML
+- Deploy via `run_docker_in_server.sh` (subcommands: deploy/start/images/rm-image/help). No docker-compose.
+- Image is tagged by the git commit hash prefix (`IMAGE_TAG_LENGTH`, default 8); the full hash is baked in as the `org.opencontainers.image.revision` label via the `CODEBUDDY2API_GIT_COMMIT_HASH` build-arg.
+- Volume mounts (bind, under `DATA_ROOT`, default `$REPO_ROOT/data`): `config/`→`/app/config`, `creds/`→`/app/.codebuddy_creds`, `logs/`→`/app/logs`.
+- On first deploy the script copies `config.example.yaml` into `DATA_ROOT/config/config.yaml` and rewrites `server.host` to `0.0.0.0` (set `SKIP_CONFIG_ADAPT=1` to skip). `creds_dir` stays `.codebuddy_creds`, which resolves to the mounted `/app/.codebuddy_creds`.
+- `deploy` waits for `/health` before cleaning old images (`IMAGE_RETENTION_COUNT`, default 5).
 
 ## API Routes
 

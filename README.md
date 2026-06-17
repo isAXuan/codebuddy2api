@@ -17,23 +17,45 @@ python web.py
 
 服务启动后，你就可以开始使用了！
 
-### 容器部署 (Docker / Podman)
+### 容器部署 (Docker)
+
+使用 `run_docker_in_server.sh` 脚本直接用 docker 部署(不依赖 docker-compose)。镜像 tag 取自 git commit hash 前缀,便于版本追溯。
 
 ```bash
-# 1. 构建并启动(首次会自动生成 config/config.yaml)
-podman-compose up -d
+# 构建并启动(自动按 git hash 打 tag、生成 config.yaml、等待 /health 就绪、清理旧镜像)
+./run_docker_in_server.sh deploy
 
-# 2. 编辑生成的配置,至少设置 server.password;
-#    容器场景还需把 server.host 改为 0.0.0.0、codebuddy.creds_dir 改为 /app/data/creds
-vim config/config.yaml
+# 编辑生成的配置,至少设置 server.password(host 已被脚本自动改为 0.0.0.0)
+vim data/config/config.yaml
+./run_docker_in_server.sh deploy   # 再次部署使新配置生效
 
-# 3. 重启使配置生效
-podman-compose restart
-podman-compose logs -f          # 查看日志
-podman-compose down             # 停止
+# 用已有镜像启动(不构建)
+IMAGE_TAG=<git-hash-prefix> ./run_docker_in_server.sh start
+
+# 查看本地镜像(含 git revision)
+./run_docker_in_server.sh images
+
+# 删除某个镜像
+IMAGE_TAG=<git-hash-prefix> ./run_docker_in_server.sh rm-image
+
+./run_docker_in_server.sh help     # 完整用法
 ```
 
-> 注意:容器内若 `server.host` 保持 `127.0.0.1`,服务只监听容器 loopback,宿主机端口映射无法访问,但 healthcheck 仍会误报健康。容器部署务必改为 `0.0.0.0`。
+常用环境变量覆盖:
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HOST_PORT` | `8111` | 宿主机暴露端口 |
+| `CONTAINER_NAME` | `codebuddy2api` | 容器名 |
+| `DATA_ROOT` | `$REPO_ROOT/data` | 持久化根目录(下设 config/ creds/ logs/) |
+| `IMAGE_REPOSITORY` | `codebuddy2api` | 镜像仓库名 |
+| `IMAGE_TAG_LENGTH` | `8` | git hash 截取长度 |
+| `IMAGE_RETENTION_COUNT` | `5` | 本地保留镜像数,0 不清理 |
+| `ALLOW_DIRTY_BUILD` | - | 工作区有未提交修改时仍允许构建 |
+| `FORCE_REBUILD` | - | 同 tag 同 revision 时强制重建 |
+| `SKIP_CONFIG_ADAPT` | - | 跳过自动把 host 改为 0.0.0.0 |
+
+> 部署前请确保已安装 docker 和 curl。脚本会 bind mount `DATA_ROOT` 下的 config/creds/logs 三个目录,数据持久化在宿主机。
 
 ## ⚙️ API 使用
 
@@ -227,8 +249,8 @@ codebuddy2api/
 ├── config.py                      # 配置管理(向后兼容 shim,转发到 src/core/config.py)
 ├── config.example.yaml            # 配置文件模板(入库)
 ├── pyproject.toml                  # Python依赖与项目配置
-├── docker-compose.yml             # Docker Compose 配置
 ├── Dockerfile                     # Docker 镜像构建文件
+├── run_docker_in_server.sh        # Docker 部署脚本(deploy/start/images/rm-image)
 └── README.md                      # 本文档
 ```
 
