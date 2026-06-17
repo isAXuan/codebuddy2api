@@ -1,5 +1,7 @@
 .codebuddy_creds/
 config/
+data/
+.protected-images
 .claude/
 .venv/
 __pycache__/

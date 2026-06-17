@@ -132,6 +132,25 @@ codebuddy2api:f68f2225                                        a1b2c3d4e5f6     2
 IMAGE_TAG=f68f2225 ./run_docker_in_server.sh rm-image
 ```
 
+若该 tag 受保护（见 [保护版本](#保护版本)），删除会被拒绝，需加 `--force`：
+
+```bash
+IMAGE_TAG=f68f2225 ./run_docker_in_server.sh rm-image --force
+```
+
+`--force` 删除后会自动从保护清单移除该 tag。
+
+### `protect` / `unprotect` — 保护/取消保护版本
+
+将指定 tag 标记为受保护，使其不被 `deploy` 自动清理，且 `rm-image` 删除时需 `--force`：
+
+```bash
+./run_docker_in_server.sh protect f68f2225     # 保护
+./run_docker_in_server.sh unprotect f68f2225   # 取消保护
+```
+
+保护清单存于仓库根的 `.protected-images`（每行一个 tag，跨实例共享）。`images` 命令会显示每个镜像的保护状态（PROTECTED 列）。
+
 ### `help` — 查看用法
 
 ```bash
@@ -274,7 +293,34 @@ IMAGE_RETENTION_COUNT=10 ./run_docker_in_server.sh deploy   # 保留 10 个
 IMAGE_RETENTION_COUNT=0 ./run_docker_in_server.sh deploy    # 不清理
 ```
 
-手动删除指定镜像：
+### 保护版本
+
+有些版本（如稳定发布版）希望长期保留、不被自动清理。用 `protect` 标记：
+
+```bash
+# 构建并保护一个版本
+./run_docker_in_server.sh build
+./run_docker_in_server.sh protect <tag>
+
+# 查看保护状态
+./run_docker_in_server.sh images
+# IMAGE                                IMAGE ID        CREATED                  PROTECTED    REVISION
+# codebuddy2api:f68f2225               a1b2c3d4e5f6    2026-06-17 15:00:00      yes          f68f2225...
+```
+
+受保护镜像：
+- **不会被 `deploy` 的自动清理删除**（且不占用 `IMAGE_RETENTION_COUNT` 名额，保护多了也不会挤掉别的）。
+- **`rm-image` 删除时会被拒绝**，需 `--force`（删除后自动从清单移除）。
+
+取消保护：
+
+```bash
+./run_docker_in_server.sh unprotect <tag>
+```
+
+保护清单存于仓库根 `.protected-images`（每行一个 tag），跨实例共享——不论哪个 `DATA_ROOT`/`CONTAINER_NAME` 的实例执行 `deploy`，受保护镜像都不会被清。
+
+手动删除指定镜像（受保护的需 `--force`）：
 
 ```bash
 IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image
@@ -403,9 +449,12 @@ IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image   # 逐个删除
 ./run_docker_in_server.sh help                              # 查看用法
 ./run_docker_in_server.sh build                             # 仅构建镜像(不启动)
 ./run_docker_in_server.sh deploy                            # 构建+启动+就绪检查+清理
-./run_docker_in_server.sh images                            # 列出镜像(含 revision)
+./run_docker_in_server.sh images                            # 列出镜像(含 revision/保护状态)
 IMAGE_TAG=<tag> ./run_docker_in_server.sh start             # 启动已有镜像
 IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image          # 删除镜像
+IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image --force  # 强制删除受保护镜像
+./run_docker_in_server.sh protect <tag>                     # 保护版本(防自动清理)
+./run_docker_in_server.sh unprotect <tag>                   # 取消保护
 HOST_PORT=8112 ./run_docker_in_server.sh deploy             # 指定端口
 DATA_ROOT=/data/cb2api ./run_docker_in_server.sh deploy     # 指定数据目录
 docker logs -f codebuddy2api                                # 查看日志

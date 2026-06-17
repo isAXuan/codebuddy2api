@@ -24,6 +24,9 @@ HOST_PORT="${HOST_PORT:-8111}"
 CONTAINER_PORT="${CONTAINER_PORT:-8111}"
 # 数据持久化根目录:其下设 config/ creds/ logs/ 三个子目录,可通过 DATA_ROOT 覆盖
 DATA_ROOT="${DATA_ROOT:-$REPO_ROOT/data}"
+# 受保护镜像清单文件(每行一个 tag):列在此文件的镜像不会被自动清理,
+# rm-image 删除时需 --force。跨实例共享,放仓库根。
+PROTECTED_IMAGES_FILE="${PROTECTED_IMAGES_FILE:-$REPO_ROOT/.protected-images}"
 # 镜像仓库名:可通过 IMAGE_REPOSITORY 覆盖
 IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-codebuddy2api}"
 # 本地保留的镜像数量:0 表示不清理,可通过 IMAGE_RETENTION_COUNT 覆盖
@@ -71,7 +74,9 @@ Usage:
   run_docker_in_server.sh deploy
   run_docker_in_server.sh start
   run_docker_in_server.sh images
-  run_docker_in_server.sh rm-image
+  run_docker_in_server.sh rm-image [--force]
+  run_docker_in_server.sh protect <tag>
+  run_docker_in_server.sh unprotect <tag>
   run_docker_in_server.sh help
 
 Commands:
@@ -82,11 +87,16 @@ Commands:
             old images. If an image with the same git revision already
             exists, reuses it and just (re)starts the container — handy for
             applying config-only changes. Set FORCE_REBUILD=1 to force a
-            rebuild.
+            rebuild. Protected images are never auto-cleaned.
   start     Start an existing image. Requires IMAGE_TAG or IMAGE_NAME. Does
             not build or clean images.
-  images    List local tagged images for IMAGE_REPOSITORY.
+  images    List local tagged images for IMAGE_REPOSITORY (shows PROTECTED).
   rm-image  Remove one explicit image tag. Requires IMAGE_TAG or IMAGE_NAME.
+            Refuses to delete a protected tag unless --force is given.
+  protect <tag>     Mark a tag as protected: it won't be auto-cleaned by
+                    deploy, and rm-image requires --force. The tag list is
+                    stored in .protected-images (repo root, shared).
+  unprotect <tag>   Remove a tag from the protected list.
   help      Show this message.
 
 Common env:
@@ -309,7 +319,49 @@ ensure_deploy_target_can_be_built() {
   fail "目标镜像 $IMAGE_NAME 已存在,但 revision=$existing_revision 与当前 hash=$GIT_COMMIT_HASH 不一致。请调大 IMAGE_TAG_LENGTH、换 tag,或先 rm-image。"
 }
 
-# 清理本地旧镜像:保留最近 retention_count 个(按创建时间),删除其余同 repository 镜像
+# --- 受保护镜像清单 ---
+
+# 判断指定 tag 是否受保护(清单中存在该行)。返回 0=受保护,1=未保护。
+is_protected() {
+  local tag="$1"
+  [ -f "$PROTECTED_IMAGES_FILE" ] || return 1
+  grep -Fxq -- "$tag" "$PROTECTED_IMAGES_FILE" 2>/dev/null
+}
+
+# 将 tag 加入保护清单(去重)。
+protect_add() {
+  local tag="$1"
+  mkdir -p "$(dirname "$PROTECTED_IMAGES_FILE")"
+  touch "$PROTECTED_IMAGES_FILE"
+  if is_protected "$tag"; then
+    echo "镜像 $IMAGE_REPOSITORY:$tag 已在保护清单中。"
+    return
+  fi
+  printf '%s\n' "$tag" >> "$PROTECTED_IMAGES_FILE"
+  echo "已保护镜像 $IMAGE_REPOSITORY:$tag(不会被自动清理,rm-image 需 --force)。"
+}
+
+# 从保护清单移除 tag。
+protect_remove() {
+  local tag="$1"
+  if [ ! -f "$PROTECTED_IMAGES_FILE" ] || ! is_protected "$tag"; then
+    echo "镜像 $IMAGE_REPOSITORY:$tag 不在保护清单中。"
+    return
+  fi
+  # 用 grep -v 精确匹配行删除,写回临时文件避免 sed -i 跨平台差异。
+  local tmp
+  tmp="$(mktemp)"
+  grep -Fxv -- "$tag" "$PROTECTED_IMAGES_FILE" > "$tmp" 2>/dev/null || true
+  if [ -s "$tmp" ]; then
+    mv "$tmp" "$PROTECTED_IMAGES_FILE"
+  else
+    rm -f "$tmp" "$PROTECTED_IMAGES_FILE"
+  fi
+  echo "已取消保护 $IMAGE_REPOSITORY:$tag。"
+}
+
+# 清理本地旧镜像:保留最近 retention_count 个(按创建时间),删除其余同 repository 镜像。
+# 受保护 tag(在 .protected-images 中)一律跳过,且不占用 retention 名额。
 cleanup_old_images() {
   local image_name="$1" retention_count="$2"
   if [ "$retention_count" = "0" ]; then
@@ -342,9 +394,16 @@ cleanup_old_images() {
     printf "%s\t%s:%s\n" "$created" "$repo" "$tag" >> "$sorted_file"
   done < "$image_list_file"
 
-  local index=0 image_ref
+  local index=0 image_ref tag
   while IFS=$'\t' read -r created image_ref; do
     [ -z "$image_ref" ] && continue
+    # 提取 tag(repo:tag -> tag)
+    tag="${image_ref##*:}"
+    # 受保护镜像一律跳过,且不占用 retention 名额。
+    if is_protected "$tag"; then
+      echo "跳过受保护镜像: $image_ref"
+      continue
+    fi
     index=$((index + 1))
     [ "$index" -le "$retention_count" ] && continue
     if docker image rm "$image_ref"; then
@@ -570,24 +629,54 @@ command_images() {
     fail "无法解析镜像 repository。请设置 IMAGE_REPOSITORY,或传入可解析的 IMAGE_NAME。"
   fi
 
-  printf "%-60s %-16s %-30s %s\n" "IMAGE" "IMAGE ID" "CREATED" "REVISION"
-  local repo tag image_id created revision
+  printf "%-55s %-14s %-28s %-12s %s\n" "IMAGE" "IMAGE ID" "CREATED" "PROTECTED" "REVISION"
+  local repo tag image_id created revision protected
   while IFS=$'\t' read -r repo tag image_id; do
     [ -z "$repo" ] || [ -z "$tag" ] || [ -z "$image_id" ] || [ "$tag" = "<none>" ] && continue
     created="$(docker_image_created "$image_id")"
     revision="$(docker_image_revision "$image_id" || true)"
-    printf "%-60s %-16s %-30s %s\n" "$repo:$tag" "$image_id" "$created" "${revision:-<none>}"
+    if is_protected "$tag"; then protected="yes"; else protected="-"; fi
+    printf "%-55s %-14s %-28s %-12s %s\n" "$repo:$tag" "$image_id" "$created" "$protected" "${revision:-<none>}"
   done < <(docker image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}')
 }
 
-# rm-image 子命令:删除指定镜像
+# rm-image 子命令:删除指定镜像。受保护镜像需 --force(通过 RM_FORCE=1 或参数传入)。
 command_rm_image() {
   resolve_image_name ""
+  local tag="${IMAGE_NAME##*:}"
+  if is_protected "$tag" && [ "${RM_FORCE:-0}" != "1" ]; then
+    echo "镜像 $IMAGE_NAME 受保护,不会被自动清理。" >&2
+    echo "如需删除,请先 unprotect,或使用: rm-image --force" >&2
+    fail "拒绝删除受保护镜像: $IMAGE_NAME"
+  fi
   if docker image rm "$IMAGE_NAME"; then
+    # --force 删除后同步从保护清单移除,保持一致。
+    if [ "${RM_FORCE:-0}" = "1" ] && is_protected "$tag"; then
+      protect_remove "$tag"
+    fi
     echo "已删除镜像: $IMAGE_NAME"
     return
   fi
   fail "删除镜像失败,可能仍被容器引用: $IMAGE_NAME"
+}
+
+# protect 子命令:将指定 tag 加入保护清单,使其不被自动清理。
+# 用法: protect <tag>
+command_protect() {
+  local tag="${1:-}"
+  [ -n "$tag" ] || fail "用法: protect <tag>(如 protect f68f2225)"
+  if ! docker_image_exists "${IMAGE_REPOSITORY}:${tag}"; then
+    fail "镜像不存在: ${IMAGE_REPOSITORY}:${tag}。请先 build/deploy,或检查 tag。"
+  fi
+  protect_add "$tag"
+}
+
+# unprotect 子命令:将指定 tag 从保护清单移除。
+# 用法: unprotect <tag>
+command_unprotect() {
+  local tag="${1:-}"
+  [ -n "$tag" ] || fail "用法: unprotect <tag>(如 unprotect f68f2225)"
+  protect_remove "$tag"
 }
 
 # 无子命令时打印用法
@@ -602,13 +691,32 @@ case "$COMMAND" in
     usage
     exit 0
     ;;
-  build | deploy | start | images | rm-image)
+  build | deploy | start | images)
     shift
     if [ "$#" -gt 0 ]; then
       usage
       fail "不支持额外参数: $*"
     fi
     "command_${COMMAND//-/_}"
+    ;;
+  rm-image)
+    shift
+    # 可选 --force:允许删除受保护镜像。
+    RM_FORCE=0
+    if [ "${1:-}" = "--force" ]; then
+      RM_FORCE=1
+      shift
+    fi
+    if [ "$#" -gt 0 ]; then
+      usage
+      fail "不支持额外参数: $*"
+    fi
+    command_rm_image
+    ;;
+  protect | unprotect)
+    shift
+    [ "$#" -eq 1 ] || { usage; fail "用法: $COMMAND <tag>"; }
+    "command_${COMMAND}" "$1"
     ;;
   *)
     usage
