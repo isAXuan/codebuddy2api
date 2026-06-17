@@ -179,3 +179,48 @@ class TestLoadConfigRobustness:
         assert cfg_path.exists()
         assert not json_path.exists()  # migrated away
         assert get_rotation_count() == 42
+
+    def test_first_run_generates_random_password(self, tmp_path, monkeypatch):
+        from src.core.config import get_server_password
+
+        cfg_path = tmp_path / "config.yaml"
+        example_path = tmp_path / "example.yaml"
+        example_path.write_text(
+            "server:\n  host: 127.0.0.1\n  port: 8111\n  password: null\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(config_module, "_CONFIG_YAML_PATH", cfg_path)
+        monkeypatch.setattr(config_module, "_CONFIG_EXAMPLE_PATH", example_path)
+        config_module.load_config()
+        # Password must be a non-empty random string, not null.
+        password = get_server_password()
+        assert isinstance(password, str)
+        assert len(password) >= 8
+        # Written to the file.
+        on_disk = cfg_path.read_text(encoding="utf-8")
+        assert f"password: {password}" in on_disk
+
+    def test_first_run_password_is_random_each_time(self, tmp_path, monkeypatch):
+        from src.core.config import get_server_password
+
+        passwords = []
+        for i in range(2):
+            cfg_path = tmp_path / f"config_{i}.yaml"
+            example_path = tmp_path / f"example_{i}.yaml"
+            example_path.write_text("server:\n  password: null\n", encoding="utf-8")
+            monkeypatch.setattr(config_module, "_CONFIG_YAML_PATH", cfg_path)
+            monkeypatch.setattr(config_module, "_CONFIG_EXAMPLE_PATH", example_path)
+            config_module.load_config()
+            passwords.append(get_server_password())
+        assert passwords[0] != passwords[1]
+
+    def test_existing_config_password_not_overwritten(self, tmp_path, monkeypatch):
+        from src.core.config import get_server_password
+
+        cfg_path = tmp_path / "config.yaml"
+        cfg_path.write_text("server:\n  password: my-secret\n", encoding="utf-8")
+        monkeypatch.setattr(config_module, "_CONFIG_YAML_PATH", cfg_path)
+        monkeypatch.setattr(config_module, "_CONFIG_EXAMPLE_PATH", tmp_path / "example.yaml")
+        config_module.load_config()
+        assert get_server_password() == "my-secret"
+
