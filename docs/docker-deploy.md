@@ -1,0 +1,352 @@
+# CodeBuddy2API Docker 部署指南
+
+本文档说明如何使用 `run_docker_in_server.sh` 脚本通过 Docker 部署 CodeBuddy2API。
+脚本直接驱动 `docker` 命令，**不依赖 docker-compose**；镜像 tag 取自 git commit hash 前缀，便于版本追溯与回滚。
+
+---
+
+## 前置要求
+
+- **Docker**（或 Podman，命令兼容）
+- **curl**（脚本在清理旧镜像前用它探测服务就绪）
+- **git**（用于解析 commit hash 打 tag；非 git 仓库需设 `ALLOW_UNVERSIONED_BUILD=1`）
+
+确认：
+
+```bash
+docker version && curl --version && git --version
+```
+
+---
+
+## 快速开始
+
+在仓库根目录执行：
+
+```bash
+# 1. 构建并启动（自动按 git hash 打 tag、生成配置、等待 /health 就绪、清理旧镜像）
+./run_docker_in_server.sh deploy
+
+# 2. 首次部署后，编辑生成的配置，至少设置 server.password
+vim data/config/config.yaml
+
+# 3. 再次 deploy 使新配置生效
+./run_docker_in_server.sh deploy
+```
+
+部署成功后，服务监听在 `http://127.0.0.1:8111`（默认端口）：
+
+| 接口 | 地址 |
+| --- | --- |
+| OpenAI 兼容 | `http://127.0.0.1:8111/codebuddy/v1` |
+| Anthropic 兼容 | `http://127.0.0.1:8111/codebuddy` |
+| 健康检查 | `http://127.0.0.1:8111/health` |
+| Web 管理后台 | `http://127.0.0.1:8111/` |
+
+---
+
+## 命令详解
+
+脚本提供 5 个子命令：
+
+### `deploy` — 构建并启动
+
+完整的部署流程：
+
+1. 解析 git commit hash（环境变量显式指定 > `git HEAD` > `local`）
+2. 检查工作区是否干净（有未提交修改需 `ALLOW_DIRTY_BUILD=1`）
+3. 以 `<hash 前 N 位>` 作为镜像 tag（默认 N=8）
+4. 若同名 tag 镜像已存在，校验其 revision label 是否一致（一致则需 `FORCE_REBUILD=1` 才重建）
+5. `docker build` 构建，注入 hash 到 `org.opencontainers.image.revision` label
+6. 启动容器，bind mount 持久化目录
+7. 轮询 `/health` 等待就绪（超时 60s）
+8. 清理旧镜像，保留最近 N 个（`IMAGE_RETENTION_COUNT`，默认 5）
+
+```bash
+./run_docker_in_server.sh deploy
+```
+
+### `start` — 启动已有镜像
+
+用已构建好的镜像启动容器，**不构建、不清理镜像**。必须指定 `IMAGE_TAG` 或 `IMAGE_NAME`：
+
+```bash
+IMAGE_TAG=f68f2225 ./run_docker_in_server.sh start
+# 或
+IMAGE_NAME=codebuddy2api:f68f2225 ./run_docker_in_server.sh start
+```
+
+### `images` — 列出本地镜像
+
+列出指定 repository 下的本地镜像，包含 git revision，便于追溯版本：
+
+```bash
+./run_docker_in_server.sh images
+```
+
+输出示例：
+
+```
+IMAGE                                                         IMAGE ID         CREATED                        REVISION
+codebuddy2api:f68f2225                                        a1b2c3d4e5f6     2026-06-17 15:00:00 +0800 CST   f68f2225867708ef0d57d8732c3e07334079ebf3
+```
+
+### `rm-image` — 删除镜像
+
+删除指定 tag 的镜像：
+
+```bash
+IMAGE_TAG=f68f2225 ./run_docker_in_server.sh rm-image
+```
+
+### `help` — 查看用法
+
+```bash
+./run_docker_in_server.sh help
+```
+
+---
+
+## 配置
+
+### 配置文件
+
+所有服务配置集中在 `data/config/config.yaml`（首次 deploy 时从 `config.example.yaml` 自动生成）。完整字段说明见 [README 配置选项](../README.md#️-配置选项)。
+
+**必须设置的字段**：
+
+```yaml
+server:
+  password: "你的访问密码"   # 必填，API 调用时作为 Bearer Token
+```
+
+**容器自动适配**：脚本首次生成配置时会自动把 `server.host` 改为 `0.0.0.0`（容器需监听全部接口，否则外部无法访问）。若你手动维护配置不希望被改，设 `SKIP_CONFIG_ADAPT=1`。
+
+> 注意：`creds_dir` 保持默认 `.codebuddy_creds` 即可，它会解析到挂载的 `/app/.codebuddy_creds`，无需修改。
+
+### 环境变量
+
+所有变量均可通过环境覆盖，在命令前加 `VAR=value` 即可：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `REPO_ROOT` | 脚本所在目录 | 仓库根目录 |
+| `CONTAINER_NAME` | `codebuddy2api` | 容器名 |
+| `HOST_PORT` | `8111` | 宿主机暴露端口 |
+| `CONTAINER_PORT` | `8111` | 容器内监听端口 |
+| `DATA_ROOT` | `$REPO_ROOT/data` | 持久化根目录（下设 config/ creds/ logs/） |
+| `IMAGE_REPOSITORY` | `codebuddy2api` | 镜像仓库名 |
+| `IMAGE_TAG` | - | 显式指定镜像 tag |
+| `IMAGE_NAME` | - | 显式指定完整镜像名（含 tag，优先级最高） |
+| `IMAGE_TAG_LENGTH` | `8` | git hash 截取长度（6 ~ hash 长度） |
+| `IMAGE_RETENTION_COUNT` | `5` | 本地保留镜像数，`0` 表示不清理 |
+| `STARTUP_READY_URL` | `http://127.0.0.1:$HOST_PORT/health` | 就绪探测 URL |
+| `STARTUP_READY_TIMEOUT_SECONDS` | `60` | 就绪探测总超时 |
+| `STARTUP_READY_INTERVAL_SECONDS` | `2` | 就绪探测轮询间隔 |
+| `STARTUP_READY_REQUEST_TIMEOUT_SECONDS` | `2` | 单次 curl 超时 |
+
+**构建行为控制**：
+
+| 变量 | 作用 |
+| --- | --- |
+| `CODEBUDDY2API_GIT_COMMIT_HASH` | 显式指定构建用的完整 git hash（40/64 位十六进制） |
+| `ALLOW_DIRTY_BUILD=1` | 工作区有未提交修改时仍允许构建 |
+| `ALLOW_UNVERSIONED_BUILD=1` | 非 git 仓库时允许构建（tag=`local`） |
+| `FORCE_REBUILD=1` | 同 tag 且 revision 相同时强制重建 |
+| `SKIP_CONFIG_ADAPT=1` | 跳过自动把 `server.host` 改为 `0.0.0.0` |
+
+### 常用示例
+
+```bash
+# 使用非默认端口（避免与本机已占用的 8111 冲突）
+HOST_PORT=8112 ./run_docker_in_server.sh deploy
+
+# 自定义数据目录
+DATA_ROOT=/data/codebuddy2api ./run_docker_in_server.sh deploy
+
+# 工作区有未提交修改时强制构建
+ALLOW_DIRTY_BUILD=1 ./run_docker_in_server.sh deploy
+
+# 同一 commit 强制重新构建
+FORCE_REBUILD=1 ./run_docker_in_server.sh deploy
+
+# 指定完整镜像名启动
+IMAGE_NAME=codebuddy2api:f68f2225 ./run_docker_in_server.sh start
+```
+
+---
+
+## 持久化
+
+脚本通过 bind mount 把宿主机目录映射到容器内，容器可随意删除重建而数据不丢：
+
+| 宿主机路径 | 容器路径 | 用途 |
+| --- | --- | --- |
+| `$DATA_ROOT/config` | `/app/config` | 配置文件 `config.yaml` |
+| `$DATA_ROOT/creds` | `/app/.codebuddy_creds` | CodeBuddy 认证凭证（JSON） |
+| `$DATA_ROOT/logs` | `/app/logs` | 运行日志（自动轮转压缩） |
+
+默认 `DATA_ROOT=$REPO_ROOT/data`。建议生产环境指向独立的持久化磁盘：
+
+```bash
+DATA_ROOT=/data/codebuddy2api ./run_docker_in_server.sh deploy
+```
+
+> 首次部署后，凭证需通过 Web 管理后台（`http://<host>:<port>/`）或直接放入 `$DATA_ROOT/creds/` 添加。
+
+---
+
+## 版本管理与回滚
+
+### 版本追溯
+
+每次 deploy 用 git commit hash 前 8 位作 tag，完整 hash 写入镜像 label：
+
+```bash
+# 查看所有本地镜像及其对应 commit
+./run_docker_in_server.sh images
+
+# 查看某镜像对应的完整 commit
+docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' codebuddy2api:<tag>
+```
+
+### 回滚到旧版本
+
+```bash
+# 1. 查看可用版本
+./run_docker_in_server.sh images
+
+# 2. 用旧版本镜像启动（不重新构建）
+IMAGE_TAG=<旧版本tag> ./run_docker_in_server.sh start
+```
+
+### 镜像清理策略
+
+`deploy` 完成后会自动清理旧镜像，仅保留最近 `IMAGE_RETENTION_COUNT`（默认 5）个。设为 `0` 关闭自动清理：
+
+```bash
+IMAGE_RETENTION_COUNT=10 ./run_docker_in_server.sh deploy   # 保留 10 个
+IMAGE_RETENTION_COUNT=0 ./run_docker_in_server.sh deploy    # 不清理
+```
+
+手动删除指定镜像：
+
+```bash
+IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image
+```
+
+---
+
+## 镜像构建细节
+
+Dockerfile 采用多阶段构建：
+
+1. **builder 阶段**：用 `uv` 安装依赖到 `/app/.venv`，安装项目本身，运行 import 冒烟测试。
+2. **runtime 阶段**：仅拷贝 `.venv` + 轻量应用文件，预创建三个挂载点，配置 healthcheck。
+
+构建参数：
+
+```bash
+docker build \
+  -f Dockerfile \
+  --build-arg CODEBUDDY2API_GIT_COMMIT_HASH=<完整hash> \
+  -t codebuddy2api:<hash前8位> .
+```
+
+镜像源可通过 `REGISTRY` build-arg 覆盖（默认 `docker.xuanyuan.run`）：
+
+```bash
+docker build --build-arg REGISTRY=docker.io ...
+```
+
+---
+
+## 故障排查
+
+### deploy 失败：端口被占用
+
+```
+docker: Error response from daemon: Bind for 127.0.0.1:8111 failed: port is already allocated.
+```
+
+8111 已被占用。换端口：
+
+```bash
+HOST_PORT=8112 ./run_docker_in_server.sh deploy
+```
+
+### deploy 失败：工作区有未提交修改
+
+```
+当前 git 工作区存在未提交修改。请先提交/清理,或显式设置 ALLOW_DIRTY_BUILD=1。
+```
+
+提交修改后重试，或显式允许：
+
+```bash
+ALLOW_DIRTY_BUILD=1 ./run_docker_in_server.sh deploy
+```
+
+### deploy 失败：等待服务就绪超时
+
+脚本会打印容器最近 80 条日志。常见原因：
+
+- **`config.yaml` 缺少 `server.password`**：服务启动后返回 500。编辑 `data/config/config.yaml` 设置密码后重新 deploy。
+- **凭证未添加**：服务能启动但 API 调用会报无凭证。通过 Web 后台添加凭证。
+- **端口冲突 / 配置错误**：查看日志 `docker logs codebuddy2api`。
+
+延长探测超时：
+
+```bash
+STARTUP_READY_TIMEOUT_SECONDS=120 ./run_docker_in_server.sh deploy
+```
+
+### 容器外无法访问，但 healthcheck 显示健康
+
+`server.host` 仍为 `127.0.0.1`，容器只监听 loopback。检查 `data/config/config.yaml`：
+
+```bash
+grep "host:" data/config/config.yaml
+```
+
+应为 `host: 0.0.0.0`。若不是，手动改后重新 deploy，或确认未设 `SKIP_CONFIG_ADAPT=1`。
+
+### 查看容器日志
+
+```bash
+docker logs -f codebuddy2api
+# 或查看挂载的日志文件
+ls data/logs/
+```
+
+### 进入容器调试
+
+```bash
+docker exec -it codebuddy2api bash
+```
+
+### 完全清理
+
+```bash
+# 停止并删除容器
+docker rm -f codebuddy2api
+# 删除所有本项目镜像
+./run_docker_in_server.sh images   # 查看有哪些
+IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image   # 逐个删除
+```
+
+---
+
+## 参考命令速查
+
+```bash
+./run_docker_in_server.sh help                              # 查看用法
+./run_docker_in_server.sh deploy                            # 构建+启动+就绪检查+清理
+./run_docker_in_server.sh images                            # 列出镜像(含 revision)
+IMAGE_TAG=<tag> ./run_docker_in_server.sh start             # 启动已有镜像
+IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image          # 删除镜像
+HOST_PORT=8112 ./run_docker_in_server.sh deploy             # 指定端口
+DATA_ROOT=/data/cb2api ./run_docker_in_server.sh deploy     # 指定数据目录
+docker logs -f codebuddy2api                                # 查看日志
+docker exec -it codebuddy2api bash                          # 进入容器
+```

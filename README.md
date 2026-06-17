@@ -19,7 +19,7 @@ python web.py
 
 ### 容器部署 (Docker)
 
-使用 `run_docker_in_server.sh` 脚本直接用 docker 部署(不依赖 docker-compose)。镜像 tag 取自 git commit hash 前缀,便于版本追溯。
+使用 `run_docker_in_server.sh` 脚本直接用 docker 部署(不依赖 docker-compose)。镜像 tag 取自 git commit hash 前缀,便于版本追溯。完整说明见 [docs/docker-deploy.md](docs/docker-deploy.md)。
 
 ```bash
 # 构建并启动(自动按 git hash 打 tag、生成 config.yaml、等待 /health 就绪、清理旧镜像)
