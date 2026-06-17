@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # 再 COPY 源码并安装项目本身(无依赖 wheel,直接 link 到 .venv)
 COPY src ./src
-COPY config ./config
+COPY config.example.yaml ./
 COPY web.py config.py ./
 COPY frontend ./frontend
 
@@ -58,13 +58,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 可被 -e 覆盖
-ENV CODEBUDDY_HOST=0.0.0.0 \
-    CODEBUDDY_PORT=8111 \
-    CODEBUDDY_CREDS_DIR=/app/data/creds \
-    CODEBUDDY_CONFIG_FILE=/app/data/config.json \
-    CODEBUDDY_LOG_LEVEL=INFO
-
 # 把版本信息作为 label(构建时可被 --build-arg 覆盖,放在最后以最大化缓存命中)
 ARG CODEBUDDY2API_GIT_COMMIT_HASH=""
 ENV CODEBUDDY2API_GIT_COMMIT_HASH=${CODEBUDDY2API_GIT_COMMIT_HASH}
@@ -76,13 +69,15 @@ LABEL org.opencontainers.image.revision=${CODEBUDDY2API_GIT_COMMIT_HASH} \
 COPY --from=python-builder /app/.venv /app/.venv
 
 # 拷贝运行所需的应用文件(.venv 已含依赖,这里只复制轻量文件)
+COPY config.example.yaml ./
 COPY web.py config.py ./
 COPY src ./src
-COPY config ./config
 COPY frontend ./frontend
 
-# 持久化目录:凭证 / config.json / 日志
-RUN mkdir -p /app/data/creds /app/data/logs
+# 运行时配置通过挂载 config/config.yaml 提供;无挂载时首次启动会从
+# 镜像内的 config.example.yaml 自动生成一份(位于 /app/config/config.yaml)。
+# 持久化目录:凭证 / config.yaml / 日志
+RUN mkdir -p /app/data/creds /app/data/logs /app/config
 
 EXPOSE 8111
 VOLUME ["/app/data"]
