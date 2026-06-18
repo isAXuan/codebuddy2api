@@ -41,14 +41,11 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
-# 再 COPY 源码并安装项目本身(无依赖 wheel,直接 link 到 .venv)
+# 再 COPY 源码。运行时通过 PYTHONPATH=/app 直接加载应用文件,无需安装项目 wheel。
 COPY src ./src
 COPY config.example.yaml ./
 COPY web.py config.py ./
 COPY frontend ./frontend
-
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --python /app/.venv/bin/python --no-deps .
 
 # 冒烟测试:确保关键依赖能正常 import
 RUN /app/.venv/bin/python -c "import fastapi, hypercorn, httpx, pydantic, loguru, yaml; from web import app; print('import ok')"
