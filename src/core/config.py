@@ -197,6 +197,44 @@ def _ensure_config_file() -> None:
     print("This password is stored in config/config.yaml. Change it as needed.")
 
 
+def _ensure_password_set() -> None:
+    """If server.password is empty, generate a random one and persist it.
+
+    This covers configs created by the deploy script (which copies the
+    template verbatim with password: null) or any pre-existing config where
+    the password was cleared. Keeps the service from ever running reachable
+    with an empty password.
+    """
+    password = _config_cache.get("server", {}).get("password")
+    if password:
+        return
+
+    generated = secrets.token_urlsafe(6)
+    _config_cache.setdefault("server", {})["password"] = generated
+    # Persist back to the YAML file (full overwrite). load_config has already
+    # read it, so this only adds the password.
+    try:
+        _CONFIG_YAML_PATH.parent.mkdir(parents=True, exist_ok=True)
+        existing = _CONFIG_YAML_PATH.read_text(encoding="utf-8") if _CONFIG_YAML_PATH.exists() else ""
+        if "  password:" in existing:
+            # Replace the existing (null/empty) password line, preserving comments.
+            import re
+            new_content = re.sub(
+                r"(^[ \t]+password:[ \t]*).*$",
+                rf"\g<1>{generated}",
+                existing,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            _CONFIG_YAML_PATH.write_text(new_content, encoding="utf-8")
+        else:
+            save_config_to_yaml()
+        print(f"server.password was empty; generated random password: {generated}")
+        print("This password is stored in config/config.yaml. Change it as needed.")
+    except Exception as e:  # noqa: BLE001
+        print(f"Warning: generated a password but failed to persist it: {e}")
+
+
 def load_config() -> None:
     """Load configuration from YAML into the in-memory cache. Call once at startup."""
     global _config_cache
@@ -214,6 +252,7 @@ def load_config() -> None:
         print(f"Error loading {_CONFIG_YAML_PATH}: {e}. Using defaults.")
 
     _config_cache = config
+    _ensure_password_set()
     print("Configuration loaded successfully.")
 
 

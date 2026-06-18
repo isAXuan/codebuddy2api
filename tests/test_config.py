@@ -46,8 +46,10 @@ class TestConfigDefaults:
     def test_get_log_level_uppercased(self):
         assert get_log_level() == get_log_level().upper()
 
-    def test_get_available_models_default(self):
-        assert get_available_models() == DEFAULT_CONFIG["codebuddy"]["models"]
+    def test_get_available_models_is_list(self):
+        models = get_available_models()
+        assert isinstance(models, list)
+        assert len(models) > 0
 
     def test_get_ssl_verify_is_bool(self):
         assert isinstance(get_ssl_verify(), bool)
@@ -61,6 +63,9 @@ class TestConfigDefaults:
 
 
 class TestConfigHotReload:
+    def test_default_models_under_isolated_config(self, isolated_config):
+        assert get_available_models() == DEFAULT_CONFIG["codebuddy"]["models"]
+
     def test_update_and_read_back(self, isolated_config):
         original = get_rotation_count()
         update_settings({"CODEBUDDY_ROTATION_COUNT": original + 100})
@@ -223,4 +228,26 @@ class TestLoadConfigRobustness:
         monkeypatch.setattr(config_module, "_CONFIG_EXAMPLE_PATH", tmp_path / "example.yaml")
         config_module.load_config()
         assert get_server_password() == "my-secret"
+
+    def test_existing_config_with_null_password_generates_one(self, tmp_path, monkeypatch):
+        """Covers the deploy-script flow: template copied verbatim (password: null),
+        Python then generates a password on load."""
+        from src.core.config import get_server_password
+
+        cfg_path = tmp_path / "config.yaml"
+        # Mimics `cp config.example.yaml config/config.yaml` (password: null, file exists).
+        cfg_path.write_text(
+            "server:\n  host: 0.0.0.0\n  port: 8111\n  password: null\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(config_module, "_CONFIG_YAML_PATH", cfg_path)
+        monkeypatch.setattr(config_module, "_CONFIG_EXAMPLE_PATH", tmp_path / "example.yaml")
+        config_module.load_config()
+        password = get_server_password()
+        assert isinstance(password, str)
+        assert len(password) >= 8
+        # Persisted to the file, replacing the null line.
+        on_disk = cfg_path.read_text(encoding="utf-8")
+        assert f"password: {password}" in on_disk
+        assert "password: null" not in on_disk
 
