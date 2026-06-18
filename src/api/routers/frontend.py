@@ -13,7 +13,9 @@ router = APIRouter()
 # This file lives at src/api/routers/frontend.py — repo root is parents[3].
 # (It used to live at src/frontend_router.py where parents[1] was the root;
 #  step 7 of the structure refactor moved the file and adjusted this path.)
-HTML_FILE_PATH = str(Path(__file__).resolve().parents[3] / "frontend" / "admin.html")
+FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
+HTML_FILE_PATH = str(FRONTEND_DIR / "admin.html")
+ASSETS_DIR = str(FRONTEND_DIR / "assets")
 
 @router.get("/", response_class=FileResponse, include_in_schema=False)
 async def serve_frontend():

@@ -10,13 +10,16 @@ deploy commands like ``hypercorn src.main:app`` keep working. The
 original ``hypercorn web:app`` entry point continues to work too,
 because web.py imports and re-exports the same ``app``.
 """
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from src.api.routers.anthropic import router as anthropic_router
 from src.api.routers.codebuddy_openai import router as codebuddy_router
+from src.api.routers.frontend import ASSETS_DIR
 from src.api.routers.frontend import router as frontend_router
 from src.api.routers.oauth import router as codebuddy_auth_router
 from src.api.routers.settings import router as settings_router
@@ -61,6 +64,12 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(frontend_router, tags=["Frontend"])
+
+    # Serve local frontend assets (Tailwind CSS + Font Awesome) under /assets.
+    # Mounted on the app directly (not the sub-router) so StaticFiles path
+    # matching works reliably.
+    if os.path.isdir(ASSETS_DIR):
+        app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
     app.include_router(
         codebuddy_auth_router,
         prefix="/codebuddy",
