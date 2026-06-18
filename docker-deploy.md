@@ -166,8 +166,11 @@ IMAGE_TAG=f68f2225 ./run_docker_in_server.sh rm-image --force
 ### `help` — 查看用法
 
 ```bash
-./run_docker_in_server.sh help
+./run_docker_in_server.sh help              # 总览(含命令列表与环境变量)
+./run_docker_in_server.sh help deploy       # 查看 deploy 的详细帮助
 ```
+
+支持 `help <command>` 只打印指定命令的用法、行为、副作用及相关环境变量。可用命令：`build`、`deploy`、`start`、`images`、`rm-image`、`protect`、`unprotect`。
 
 ---
 
@@ -459,7 +462,7 @@ IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image   # 逐个删除
 ## 参考命令速查
 
 ```bash
-./run_docker_in_server.sh help                              # 查看用法
+./run_docker_in_server.sh help                              # 查看用法(支持 help <command> 看详情)
 ./run_docker_in_server.sh build                             # 仅构建镜像(不启动)
 ./run_docker_in_server.sh deploy                            # 构建+启动+就绪检查+清理
 ./run_docker_in_server.sh images                            # 列出镜像(含 revision/保护状态)

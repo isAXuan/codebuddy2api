@@ -70,55 +70,209 @@ COMMAND="${1:-}"
 # 解析到的 git commit hash(完整)
 GIT_COMMIT_HASH=""
 
-# 打印脚本用法说明
+# 打印环境变量通用说明(供 usage 和各子命令帮助复用)
+print_env_overview() {
+  cat <<'EOF'
+环境变量(均可在命令前用 VAR=value 覆盖):
+
+  基础:
+    REPO_ROOT                         仓库根目录(默认: 脚本所在目录)
+    DOCKER_BIN                        docker/podman 可执行文件(默认: docker)
+                                      注: shell alias 不会被子进程继承,
+                                      只有 podman 时需显式 DOCKER_BIN=podman
+    CONTAINER_NAME                    容器名(默认: codebuddy2api)
+    HOST_PORT                         宿主机暴露端口(默认: 8111)
+    CONTAINER_PORT                    容器内监听端口(默认: 8111)
+    DATA_ROOT                         持久化根目录(默认: $REPO_ROOT/data)
+                                      其下设 config/ creds/ logs/ 三个子目录
+    IMAGE_REPOSITORY                  镜像仓库名(默认: codebuddy2api)
+    IMAGE_TAG                         显式指定镜像 tag
+    IMAGE_NAME                        显式指定完整镜像名(含 tag, 优先级最高)
+    IMAGE_TAG_LENGTH                  git hash 截取长度(默认: 8, 须 6~hash 长度)
+    IMAGE_RETENTION_COUNT             本地保留镜像数(默认: 5, 0=不清理)
+
+  构建行为控制:
+    CODEBUDDY2API_GIT_COMMIT_HASH     显式指定构建用的完整 git hash(40/64 位)
+    ALLOW_DIRTY_BUILD=1               工作区有未提交修改时仍允许构建
+    ALLOW_UNVERSIONED_BUILD=1         非 git 仓库时允许构建(tag=local)
+    FORCE_REBUILD=1                   同 tag 且 revision 相同时强制重建
+    SKIP_CONFIG_ADAPT=1               跳过自动把 config.yaml 的 server.host 改为 0.0.0.0
+
+  就绪探测(deploy/start 等待服务就绪用):
+    STARTUP_READY_URL                 就绪探测 URL(默认: http://127.0.0.1:$HOST_PORT/health)
+    STARTUP_READY_TIMEOUT_SECONDS     就绪探测总超时(默认: 60, 非负整数)
+    STARTUP_READY_INTERVAL_SECONDS    轮询间隔(默认: 2, 正整数)
+    STARTUP_READY_REQUEST_TIMEOUT_SECONDS  单次 curl 超时(默认: 2, 正整数)
+EOF
+}
+
+# 各子命令的详细帮助
+help_build() {
+  cat <<'EOF'
+build — 仅构建镜像
+
+用法:
+  ./run_docker_in_server.sh build
+
+行为:
+  按 git commit hash 打 tag 构建镜像。不启动容器, 不清理旧镜像。
+  适合 CI 构建推送, 或先 build 再单独 start 的场景。
+
+构建流程:
+  1. 解析 git commit hash: CODEBUDDY2API_GIT_COMMIT_HASH > git HEAD > local
+  2. 检查工作区是否干净(有未提交修改需 ALLOW_DIRTY_BUILD=1)
+  3. 以 <hash 前 N 位> 作为镜像 tag(默认 N=IMAGE_TAG_LENGTH=8)
+  4. 若同名 tag 镜像已存在且 revision 一致: 跳过构建(no-op)
+     除非设 FORCE_REBUILD=1
+  5. 否则执行 docker build, 注入 hash 到 org.opencontainers.image.revision label
+
+相关环境变量:
+  CODEBUDDY2API_GIT_COMMIT_HASH   ALLOW_DIRTY_BUILD   ALLOW_UNVERSIONED_BUILD
+  FORCE_REBUILD   IMAGE_TAG   IMAGE_NAME   IMAGE_REPOSITORY   IMAGE_TAG_LENGTH
+EOF
+}
+
+help_deploy() {
+  cat <<'EOF'
+deploy — 构建并启动(一步到位)
+
+用法:
+  ./run_docker_in_server.sh deploy
+
+行为:
+  等同 build + start + 清理旧镜像。
+
+完整流程:
+  构建(同 build) → 预检 HOST_PORT 是否被占用(优先 lsof, 回退查容器端口)
+  → 启动容器(bind mount 持久化目录) → 轮询 /health 等待就绪(超时 60s)
+  → 清理旧镜像(保留最近 IMAGE_RETENTION_COUNT 个, 默认 5;
+    受保护镜像一律跳过且不占名额)
+
+重复 deploy 同一 commit:
+  若镜像已存在且 revision 一致, 跳过构建, 直接复用该镜像重启容器。
+  适合"只改了配置、没改代码"的场景。设 FORCE_REBUILD=1 可强制重建。
+
+副作用:
+  - 首次生成 data/config/config.yaml(从 config.example.yaml), 并把
+    server.host 改为 0.0.0.0(除非 SKIP_CONFIG_ADAPT=1)
+  - 删除同名旧容器后重新创建
+  - 清理超出保留数量的旧镜像
+
+相关环境变量:
+  全部构建变量(见 build) + HOST_PORT  CONTAINER_NAME  CONTAINER_PORT
+  DATA_ROOT  IMAGE_RETENTION_COUNT  SKIP_CONFIG_ADAPT
+  STARTUP_READY_*  (就绪探测相关)
+EOF
+}
+
+help_start() {
+  cat <<'EOF'
+start — 启动已有镜像
+
+用法:
+  IMAGE_TAG=<tag> ./run_docker_in_server.sh start
+  IMAGE_NAME=<repo:tag> ./run_docker_in_server.sh start
+
+行为:
+  用已构建好的镜像启动容器。不构建、不清理镜像。
+  必须指定 IMAGE_TAG 或 IMAGE_NAME。
+
+前置条件:
+  - 目标镜像已存在(否则报错, 请先 deploy 构建)
+  - HOST_PORT 未被占用
+
+相关环境变量:
+  IMAGE_TAG   IMAGE_NAME   HOST_PORT   CONTAINER_NAME   CONTAINER_PORT
+  DATA_ROOT   SKIP_CONFIG_ADAPT   STARTUP_READY_*
+EOF
+}
+
+help_images() {
+  cat <<'EOF'
+images — 列出本地镜像
+
+用法:
+  ./run_docker_in_server.sh images
+
+行为:
+  列出指定 repository 下的本地镜像, 包含保护状态与 git revision,
+  便于追溯版本。输出列: IMAGE / IMAGE ID / CREATED / PROTECTED / REVISION。
+
+相关环境变量:
+  IMAGE_REPOSITORY   (或可解析 repository 的 IMAGE_NAME)
+EOF
+}
+
+help_rm_image() {
+  cat <<'EOF'
+rm-image — 删除镜像
+
+用法:
+  IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image [--force]
+
+行为:
+  删除指定 tag 的镜像。受保护镜像(见 protect)默认拒绝删除, 需 --force。
+  --force 删除后会自动从保护清单移除该 tag。
+
+相关环境变量:
+  IMAGE_TAG   IMAGE_NAME   IMAGE_REPOSITORY
+EOF
+}
+
+help_protect() {
+  cat <<'EOF'
+protect <tag> — 标记版本为受保护
+
+用法:
+  ./run_docker_in_server.sh protect <tag>
+
+行为:
+  将指定 tag 加入保护清单, 使其不被 deploy 自动清理, 且 rm-image 删除时
+  需 --force。清单存于仓库根 .protected-images(每行一个 tag, 跨实例共享)。
+  保护镜像不占用 IMAGE_RETENTION_COUNT 名额。
+EOF
+}
+
+help_unprotect() {
+  cat <<'EOF'
+unprotect <tag> — 取消保护
+
+用法:
+  ./run_docker_in_server.sh unprotect <tag>
+
+行为:
+  将指定 tag 从保护清单移除, 恢复可被自动清理。
+EOF
+}
+
+# 打印脚本用法说明(总览)
 usage() {
   cat <<'EOF'
-Usage:
-  run_docker_in_server.sh build
-  run_docker_in_server.sh deploy
-  run_docker_in_server.sh start
-  run_docker_in_server.sh images
-  run_docker_in_server.sh rm-image [--force]
-  run_docker_in_server.sh protect <tag>
-  run_docker_in_server.sh unprotect <tag>
-  run_docker_in_server.sh help
+CodeBuddy2API Docker 部署脚本(直接驱动 docker/podman, 不依赖 docker-compose)。
+镜像 tag 取自 git commit hash 前缀, 便于版本追溯与回滚。
 
-Commands:
-  build     Build image (tagged by git hash). Does not start a container.
-            Skips the build (no-op) if an image with the same git revision
-            already exists; set FORCE_REBUILD=1 to rebuild.
-  deploy    Build image, start container, wait for HTTP ready, then clean
-            old images. If an image with the same git revision already
-            exists, reuses it and just (re)starts the container — handy for
-            applying config-only changes. Set FORCE_REBUILD=1 to force a
-            rebuild. Protected images are never auto-cleaned.
-  start     Start an existing image. Requires IMAGE_TAG or IMAGE_NAME. Does
-            not build or clean images.
-  images    List local tagged images for IMAGE_REPOSITORY (shows PROTECTED).
-  rm-image  Remove one explicit image tag. Requires IMAGE_TAG or IMAGE_NAME.
-            Refuses to delete a protected tag unless --force is given.
-  protect <tag>     Mark a tag as protected: it won't be auto-cleaned by
-                    deploy, and rm-image requires --force. The tag list is
-                    stored in .protected-images (repo root, shared).
-  unprotect <tag>   Remove a tag from the protected list.
-  help      Show this message.
+用法:
+  ./run_docker_in_server.sh <command> [options]
+  ./run_docker_in_server.sh help <command>    # 查看某命令的详细帮助
 
-Common env:
-  REPO_ROOT=/path/to/repo
-  DOCKER_BIN=docker                 # or podman (alias is NOT inherited)
-  HOST_PORT=8111
-  CONTAINER_NAME=codebuddy2api
-  DATA_ROOT=/path/to/data          # holds config/ creds/ logs/
-  IMAGE_REPOSITORY=codebuddy2api
-  IMAGE_TAG=<git-hash-prefix>
-  IMAGE_NAME=<repository:tag>
-  IMAGE_TAG_LENGTH=8
-  IMAGE_RETENTION_COUNT=5
-  ALLOW_DIRTY_BUILD=1              # 允许工作区有未提交修改时构建
-  ALLOW_UNVERSIONED_BUILD=1        # 允许非 git 仓库构建(tag=local)
-  FORCE_REBUILD=1                  # 同 tag 同 revision 时强制重建
-  SKIP_CONFIG_ADAPT=1              # 跳过自动把 config.yaml 的 host 改为 0.0.0.0
+命令:
+  build                 仅构建镜像(按 git hash 打 tag), 不启动容器
+  deploy                构建镜像 + 启动容器 + 等待就绪 + 清理旧镜像
+  start                 用已有镜像启动(不构建、不清理), 需 IMAGE_TAG/IMAGE_NAME
+  images                列出本地镜像(含保护状态与 git revision)
+  rm-image [--force]    删除指定镜像(受保护镜像需 --force)
+  protect <tag>         标记版本为受保护(防自动清理)
+  unprotect <tag>       取消保护
+  help [command]        显示本帮助, 或指定命令的详细帮助
+
+示例:
+  ./run_docker_in_server.sh deploy                       # 一键构建并启动
+  ./run_docker_in_server.sh help deploy                  # 查看 deploy 详情
+  HOST_PORT=8112 ./run_docker_in_server.sh deploy        # 指定端口
+  IMAGE_TAG=f68f2225 ./run_docker_in_server.sh start     # 启动指定版本
+
 EOF
+  print_env_overview
 }
 
 # 错误输出并退出
@@ -701,7 +855,26 @@ fi
 # 子命令分发
 case "$COMMAND" in
   help | -h | --help)
-    usage
+    shift
+    sub="${1:-}"
+    if [ -z "$sub" ]; then
+      usage
+      exit 0
+    fi
+    case "$sub" in
+      build)         help_build ;;
+      deploy)        help_deploy ;;
+      start)         help_start ;;
+      images)        help_images ;;
+      rm-image)      help_rm_image ;;
+      protect)       help_protect ;;
+      unprotect)     help_unprotect ;;
+      help|-h|--help) usage ;;
+      *)
+        usage
+        fail "help 后未知命令: $sub"
+        ;;
+    esac
     exit 0
     ;;
   build | deploy | start | images)

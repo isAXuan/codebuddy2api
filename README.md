@@ -41,7 +41,7 @@ IMAGE_TAG=<git-hash-prefix> ./run_docker_in_server.sh start
 # 删除某个镜像
 IMAGE_TAG=<git-hash-prefix> ./run_docker_in_server.sh rm-image
 
-./run_docker_in_server.sh help     # 完整用法
+./run_docker_in_server.sh help     # 完整用法(支持 help <command> 看详情)
 ```
 
 常用环境变量覆盖:
