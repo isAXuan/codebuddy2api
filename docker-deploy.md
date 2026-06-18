@@ -20,7 +20,7 @@
 >
 > 否则脚本会报 `找不到 Docker 可执行文件: docker`。
 
-确认：
+确认（用 podman 时把 `docker` 换成 `podman`，或设 `DOCKER_BIN=podman`）：
 
 ```bash
 docker version && curl --version && git --version
@@ -47,7 +47,7 @@ This password is stored in config/config.yaml. Change it as needed.
 查看密码：
 
 ```bash
-# 从启动日志获取
+# 从启动日志获取（podman 用户用 podman logs，或设 DOCKER_BIN=podman）
 docker logs codebuddy2api 2>&1 | grep "Generated random password"
 # 或直接看配置文件
 grep "password:" data/config/config.yaml
@@ -75,7 +75,7 @@ vim data/config/config.yaml          # 修改 server.password
 
 ## 命令详解
 
-脚本提供 6 个子命令：
+脚本提供 8 个子命令：
 
 ### `build` — 仅构建镜像
 
@@ -91,7 +91,7 @@ vim data/config/config.yaml          # 修改 server.password
 2. 检查工作区是否干净（有未提交修改需 `ALLOW_DIRTY_BUILD=1`）
 3. 以 `<hash 前 N 位>` 作为镜像 tag（默认 N=8）
 4. 若同名 tag 镜像已存在且 revision 一致：**跳过构建**（no-op），除非设 `FORCE_REBUILD=1`
-5. 否则 `docker build` 构建，注入 hash 到 `org.opencontainers.image.revision` label
+5. 否则执行 `docker build`（podman 用户脚本自动用 `podman build`）构建，注入 hash 到 `org.opencontainers.image.revision` label
 
 > 即：同一 commit 重复 `build` 不会重建，避免重复劳动。改了代码提交新 commit 后 hash 变化，自然会构建新 tag。
 
@@ -103,7 +103,7 @@ vim data/config/config.yaml          # 修改 server.password
 ./run_docker_in_server.sh deploy
 ```
 
-完整流程：构建（同 `build`）→ 启动容器（bind mount 持久化目录）→ 轮询 `/health` 等待就绪（超时 60s）→ 清理旧镜像（保留最近 `IMAGE_RETENTION_COUNT` 个，默认 5）。
+完整流程：构建（同 `build`）→ **预检 `HOST_PORT` 是否被占用**（优先 `lsof`，回退查容器端口）→ 启动容器（bind mount 持久化目录）→ 轮询 `/health` 等待就绪（超时 60s）→ 清理旧镜像（保留最近 `IMAGE_RETENTION_COUNT` 个，默认 5；**受保护镜像一律跳过且不占名额**）。
 
 **重复 deploy 同一 commit**：若镜像已存在且 revision 一致，**跳过构建，直接复用该镜像重启容器**。这适合"只改了配置、没改代码"的场景——编辑 `data/config/config.yaml` 后直接 `deploy` 即可让新配置生效，无需重建镜像。设 `FORCE_REBUILD=1` 可强制重建。
 
@@ -120,7 +120,7 @@ IMAGE_NAME=codebuddy2api:f68f2225 ./run_docker_in_server.sh start
 
 ### `images` — 列出本地镜像
 
-列出指定 repository 下的本地镜像，包含 git revision，便于追溯版本：
+列出指定 repository 下的本地镜像，包含保护状态与 git revision，便于追溯版本：
 
 ```bash
 ./run_docker_in_server.sh images
@@ -129,9 +129,12 @@ IMAGE_NAME=codebuddy2api:f68f2225 ./run_docker_in_server.sh start
 输出示例：
 
 ```
-IMAGE                                                         IMAGE ID         CREATED                        REVISION
-codebuddy2api:f68f2225                                        a1b2c3d4e5f6     2026-06-17 15:00:00 +0800 CST   f68f2225867708ef0d57d8732c3e07334079ebf3
+IMAGE                                                   IMAGE ID       CREATED                      PROTECTED    REVISION
+codebuddy2api:f68f2225                                  a1b2c3d4e5f6   2026-06-17 15:00:00 +0800    yes          f68f2225867708ef0d57d8732c3e07334079ebf3
+codebuddy2api:e0f5725a                                  b2c3d4e5f6a7   2026-06-17 16:00:00 +0800    -            e0f5725a3c...
 ```
+
+`PROTECTED` 列为 `yes` 表示该 tag 已被 `protect` 标记，不会被自动清理。
 
 ### `rm-image` — 删除镜像
 
@@ -280,7 +283,7 @@ DATA_ROOT=/data/codebuddy2api ./run_docker_in_server.sh deploy
 # 查看所有本地镜像及其对应 commit
 ./run_docker_in_server.sh images
 
-# 查看某镜像对应的完整 commit
+# 查看某镜像对应的完整 commit（podman 用户把 docker 换成 podman）
 docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' codebuddy2api:<tag>
 ```
 
@@ -345,7 +348,7 @@ Dockerfile 采用多阶段构建：
 1. **builder 阶段**：用 `uv` 安装依赖到 `/app/.venv`，安装项目本身，运行 import 冒烟测试。
 2. **runtime 阶段**：仅拷贝 `.venv` + 轻量应用文件，预创建三个挂载点，配置 healthcheck。
 
-构建参数：
+构建参数（脚本 `build`/`deploy` 已封装，以下为底层等价命令；podman 用户把 `docker` 换成 `podman`）：
 
 ```bash
 docker build \
@@ -407,9 +410,9 @@ ALLOW_DIRTY_BUILD=1 ./run_docker_in_server.sh deploy
 脚本会打印容器最近 80 条日志。常见原因：
 
 - **`config.yaml` 缺少 `server.password`**：首次启动会自动生成随机密码（日志可见），正常不会出现空密码。若手动删过密码导致为空，服务端对需认证的请求返回 500、管理后台无法登录。编辑 `data/config/config.yaml` 设置密码后重新 deploy。
-- **忘记密码**：从启动日志 `docker logs codebuddy2api 2>&1 | grep "Generated random password"` 获取，或直接查看 `data/config/config.yaml` 中的 `server.password`。
+- **忘记密码**：从启动日志 `docker logs codebuddy2api 2>&1 | grep "Generated random password"` 获取（podman 用户用 `podman logs`，或设 `DOCKER_BIN=podman`），或直接查看 `data/config/config.yaml` 中的 `server.password`。
 - **凭证未添加**：服务能启动但 API 调用会报无凭证。通过 Web 后台添加凭证。
-- **端口冲突 / 配置错误**：查看日志 `docker logs codebuddy2api`。
+- **端口冲突 / 配置错误**：查看日志 `docker logs codebuddy2api`（podman 用户用 `podman logs`）。
 
 延长探测超时：
 
@@ -430,7 +433,7 @@ grep "host:" data/config/config.yaml
 ### 查看容器日志
 
 ```bash
-docker logs -f codebuddy2api
+docker logs -f codebuddy2api          # podman 用户: podman logs -f codebuddy2api
 # 或查看挂载的日志文件
 ls data/logs/
 ```
@@ -438,13 +441,13 @@ ls data/logs/
 ### 进入容器调试
 
 ```bash
-docker exec -it codebuddy2api bash
+docker exec -it codebuddy2api bash    # podman 用户: podman exec -it codebuddy2api bash
 ```
 
 ### 完全清理
 
 ```bash
-# 停止并删除容器
+# 停止并删除容器（podman 用户把 docker 换成 podman）
 docker rm -f codebuddy2api
 # 删除所有本项目镜像
 ./run_docker_in_server.sh images   # 查看有哪些
@@ -467,6 +470,7 @@ IMAGE_TAG=<tag> ./run_docker_in_server.sh rm-image --force  # 强制删除受保
 ./run_docker_in_server.sh unprotect <tag>                   # 取消保护
 HOST_PORT=8112 ./run_docker_in_server.sh deploy             # 指定端口
 DATA_ROOT=/data/cb2api ./run_docker_in_server.sh deploy     # 指定数据目录
-docker logs -f codebuddy2api                                # 查看日志
-docker exec -it codebuddy2api bash                          # 进入容器
+DOCKER_BIN=podman ./run_docker_in_server.sh deploy          # 用 podman 代替 docker
+docker logs -f codebuddy2api                                # 查看日志 (podman: podman logs)
+docker exec -it codebuddy2api bash                          # 进入容器 (podman: podman exec)
 ```
