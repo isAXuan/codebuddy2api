@@ -16,6 +16,10 @@ set -euo pipefail
 
 # 仓库根目录:默认为脚本所在目录,可通过 REPO_ROOT 覆盖
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# Docker/Podman 可执行文件:默认 docker,可覆盖为 podman 等。
+# 注意:shell alias(如 docker=podman)不会被子进程继承,本脚本是非交互式 shell,
+# 若系统只有 podman 而无真实 docker 二进制,请设 DOCKER_BIN=podman。
+DOCKER_BIN="${DOCKER_BIN:-docker}"
 # 容器名称:可通过 CONTAINER_NAME 覆盖
 CONTAINER_NAME="${CONTAINER_NAME:-codebuddy2api}"
 # 宿主机暴露端口:可通过 HOST_PORT 覆盖
@@ -101,6 +105,7 @@ Commands:
 
 Common env:
   REPO_ROOT=/path/to/repo
+  DOCKER_BIN=docker                 # or podman (alias is NOT inherited)
   HOST_PORT=8111
   CONTAINER_NAME=codebuddy2api
   DATA_ROOT=/path/to/data          # holds config/ creds/ logs/
@@ -275,13 +280,13 @@ repository_for_images_command() {
 
 # 检查镜像是否在本地存在
 docker_image_exists() {
-  docker image inspect "$1" >/dev/null 2>&1
+  "$DOCKER_BIN" image inspect "$1" >/dev/null 2>&1
 }
 
 # 读取镜像的 org.opencontainers.image.revision label
 docker_image_revision() {
   local revision
-  if ! revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null)"; then
+  if ! revision="$("$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null)"; then
     return 1
   fi
   [ -z "$revision" ] || [ "$revision" = "<no value>" ] && return 1
@@ -290,7 +295,7 @@ docker_image_revision() {
 
 # 读取镜像创建时间
 docker_image_created() {
-  docker image inspect --format '{{.Created}}' "$1" 2>/dev/null || true
+  "$DOCKER_BIN" image inspect --format '{{.Created}}' "$1" 2>/dev/null || true
 }
 
 # 确保 deploy 目标镜像可安全构建:若已存在,校验 revision label
@@ -380,7 +385,7 @@ cleanup_old_images() {
   sorted_file="$(mktemp)"
   trap 'rm -f "$image_list_file" "$sorted_file"; trap - RETURN' RETURN
 
-  if ! docker image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}' > "$image_list_file"; then
+  if ! "$DOCKER_BIN" image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}' > "$image_list_file"; then
     warn "无法列出 repository=$repository 的本地镜像,跳过清理。"
     return
   fi
@@ -388,7 +393,7 @@ cleanup_old_images() {
   local repo tag image_id created
   while IFS=$'\t' read -r repo tag image_id; do
     [ -z "$repo" ] || [ -z "$tag" ] || [ -z "$image_id" ] || [ "$tag" = "<none>" ] && continue
-    if ! created="$(docker image inspect --format '{{.Created}}' "$image_id" 2>/dev/null)" || [ -z "$created" ]; then
+    if ! created="$("$DOCKER_BIN" image inspect --format '{{.Created}}' "$image_id" 2>/dev/null)" || [ -z "$created" ]; then
       continue
     fi
     printf "%s\t%s:%s\n" "$created" "$repo" "$tag" >> "$sorted_file"
@@ -406,7 +411,7 @@ cleanup_old_images() {
     fi
     index=$((index + 1))
     [ "$index" -le "$retention_count" ] && continue
-    if docker image rm "$image_ref"; then
+    if "$DOCKER_BIN" image rm "$image_ref"; then
       echo "已删除旧镜像: $image_ref"
     else
       warn "删除旧镜像失败,可能仍被其他容器引用: $image_ref"
@@ -461,7 +466,7 @@ adapt_container_config() {
 # 检查容器是否运行
 container_is_running() {
   local running
-  running="$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" || return 1
+  running="$("$DOCKER_BIN" inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" || return 1
   [ "$running" = "true" ]
 }
 
@@ -469,7 +474,7 @@ container_is_running() {
 print_container_logs() {
   [ -z "$1" ] && return
   echo "最近容器日志:" >&2
-  docker logs --tail 80 "$1" >&2 || warn "无法读取容器日志: $1"
+  "$DOCKER_BIN" logs --tail 80 "$1" >&2 || warn "无法读取容器日志: $1"
 }
 
 # 等待容器内服务就绪:轮询 STARTUP_READY_URL,超时或容器退出则失败
@@ -497,7 +502,7 @@ wait_for_startup_ready() {
   done
 }
 
-# 检测宿主机端口是否被占用。优先 lsof,回退到 docker ps(只能查容器占用)。
+# 检测宿主机端口是否被占用。优先 lsof,回退到 "$DOCKER_BIN" ps(只能查容器占用)。
 # 返回 0=端口空闲,1=被占用(占用者信息已打印到 stderr)。
 host_port_is_free() {
   local port="$1"
@@ -513,8 +518,8 @@ host_port_is_free() {
     return 0
   fi
 
-  # 回退:用 docker ps 查是否有容器映射了该端口。
-  holder="$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk -v p=":$port->" '$0 ~ p {print $1; exit}')"
+  # 回退:用 "$DOCKER_BIN" ps 查是否有容器映射了该端口。
+  holder="$("$DOCKER_BIN" ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk -v p=":$port->" '$0 ~ p {print $1; exit}')"
   if [ -n "$holder" ]; then
     echo "端口 $port 已被容器占用: $holder" >&2
     return 1
@@ -537,8 +542,8 @@ start_container() {
   adapt_container_config
 
   # 删除同名旧容器(按容器名精确匹配,不影响其他实例)
-  if [ "$(docker ps -aq -f "name=^/${CONTAINER_NAME}$")" ]; then
-    docker rm -f "$CONTAINER_NAME"
+  if [ "$("$DOCKER_BIN" ps -aq -f "name=^/${CONTAINER_NAME}$")" ]; then
+    "$DOCKER_BIN" rm -f "$CONTAINER_NAME"
   fi
 
   # 启动前检测端口:删除同名旧容器后再查,避免误报自己之前的占用。
@@ -550,7 +555,7 @@ start_container() {
 
   local run_output
   if ! run_output="$(
-    docker run -d \
+    "$DOCKER_BIN" run -d \
       --name "$CONTAINER_NAME" \
       -p "${HOST_PORT}:${CONTAINER_PORT}" \
       -v "$DATA_ROOT/config:/app/config" \
@@ -560,7 +565,7 @@ start_container() {
   )"; then
     printf "%s\n" "$run_output" >&2
     print_container_logs "$CONTAINER_NAME"
-    fail "docker run 失败,跳过旧镜像清理。"
+    fail ""$DOCKER_BIN" run 失败,跳过旧镜像清理。"
   fi
   local container_id
   container_id="$(trim_value "$run_output")"
@@ -571,7 +576,7 @@ start_container() {
   echo "  Anthropic: http://127.0.0.1:${HOST_PORT}/codebuddy"
 }
 
-# 构建:解析 hash、校验、打 tag、docker build。供 build/deploy 复用。
+# 构建:解析 hash、校验、打 tag、"$DOCKER_BIN" build。供 build/deploy 复用。
 build_image() {
   cd "$REPO_ROOT"
 
@@ -595,7 +600,7 @@ build_image() {
     return
   fi
 
-  docker build \
+  "$DOCKER_BIN" build \
     -f Dockerfile \
     --build-arg "${BUILD_ARG_NAME}=${GIT_COMMIT_HASH}" \
     -t "$IMAGE_NAME" \
@@ -637,7 +642,7 @@ command_images() {
     revision="$(docker_image_revision "$image_id" || true)"
     if is_protected "$tag"; then protected="yes"; else protected="-"; fi
     printf "%-55s %-14s %-28s %-12s %s\n" "$repo:$tag" "$image_id" "$created" "$protected" "${revision:-<none>}"
-  done < <(docker image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}')
+  done < <("$DOCKER_BIN" image ls "$repository" --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}')
 }
 
 # rm-image 子命令:删除指定镜像。受保护镜像需 --force(通过 RM_FORCE=1 或参数传入)。
@@ -649,7 +654,7 @@ command_rm_image() {
     echo "如需删除,请先 unprotect,或使用: rm-image --force" >&2
     fail "拒绝删除受保护镜像: $IMAGE_NAME"
   fi
-  if docker image rm "$IMAGE_NAME"; then
+  if "$DOCKER_BIN" image rm "$IMAGE_NAME"; then
     # --force 删除后同步从保护清单移除,保持一致。
     if [ "${RM_FORCE:-0}" = "1" ] && is_protected "$tag"; then
       protect_remove "$tag"
@@ -683,6 +688,14 @@ command_unprotect() {
 if [ -z "$COMMAND" ]; then
   usage
   exit 2
+fi
+
+# 除 help 外,所有命令都需要 docker/podman 可执行文件。
+# shell alias 不被子进程继承,故这里检查 DOCKER_BIN 指向的真实二进制。
+if [ "$COMMAND" != "help" ] && [ "$COMMAND" != "-h" ] && [ "$COMMAND" != "--help" ]; then
+  if ! command -v "$DOCKER_BIN" >/dev/null 2>&1; then
+    fail "找不到 Docker 可执行文件: $DOCKER_BIN。请安装 docker/podman,或设置 DOCKER_BIN=<路径>(如 DOCKER_BIN=podman)。"
+  fi
 fi
 
 # 子命令分发

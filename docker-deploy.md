@@ -11,6 +11,15 @@
 - **curl**（脚本在清理旧镜像前用它探测服务就绪）
 - **git**（用于解析 commit hash 打 tag；非 git 仓库需设 `ALLOW_UNVERSIONED_BUILD=1`）
 
+> **用 Podman 时**：shell alias（如 `docker=podman`）不会被脚本子进程继承。若系统只有 podman 而无真实 `docker` 二进制，请设置 `DOCKER_BIN=podman`：
+>
+> ```bash
+> export DOCKER_BIN=podman
+> ./run_docker_in_server.sh deploy
+> ```
+>
+> 否则脚本会报 `找不到 Docker 可执行文件: docker`。
+
 确认：
 
 ```bash
@@ -185,6 +194,7 @@ server:
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `REPO_ROOT` | 脚本所在目录 | 仓库根目录 |
+| `DOCKER_BIN` | `docker` | Docker/Podman 可执行文件；用 podman 时设为 `podman` |
 | `CONTAINER_NAME` | `codebuddy2api` | 容器名 |
 | `HOST_PORT` | `8111` | 宿主机暴露端口 |
 | `CONTAINER_PORT` | `8111` | 容器内监听端口 |
