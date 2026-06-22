@@ -385,43 +385,72 @@ print(response.choices[0].message.content)</pre>
     <div id="notification" class="fixed top-5 left-1/2 -translate-x-1/2 z-[200] hidden"></div>
 
     <!-- ==================== 风险确认弹窗 ==================== -->
-    <div id="riskModal" class="hidden fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <div class="w-full max-w-lg bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-red-200 dark:border-red-900 overflow-hidden">
-            <div class="bg-gradient-to-r from-red-600 to-red-700 text-white p-5">
-                <div class="flex items-center gap-3">
-                    <i class="fas fa-exclamation-triangle text-2xl"></i>
-                    <h2 class="text-lg font-bold">使用风险警告</h2>
+    <div id="riskModal" class="hidden fixed inset-0 z-[300] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-md">
+        <div class="w-full max-w-xl bg-white dark:bg-slate-800 rounded-2xl shadow-2xl ring-1 ring-black/5 dark:ring-white/10 overflow-hidden animate-[fadeIn_0.2s_ease-out]">
+            <!-- 顶部警示带 -->
+            <div class="relative bg-gradient-to-br from-red-600 via-red-600 to-rose-700 px-7 py-6 text-white overflow-hidden">
+                <div class="absolute -right-6 -top-8 text-[120px] leading-none opacity-10 select-none">
+                    <i class="fas fa-triangle-exclamation"></i>
+                </div>
+                <div class="relative flex items-center gap-4">
+                    <div class="flex-shrink-0 w-12 h-12 rounded-xl bg-white/20 ring-1 ring-white/30 flex items-center justify-center backdrop-blur-sm">
+                        <i class="fas fa-triangle-exclamation text-xl"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-xl font-bold tracking-tight">使用风险警告</h2>
+                        <p class="text-sm text-red-100 mt-0.5">首次使用前请务必完整阅读</p>
+                    </div>
                 </div>
             </div>
-            <div class="p-6 space-y-4 text-sm text-slate-700 dark:text-slate-200 max-h-[60vh] overflow-y-auto">
-                <p class="font-semibold text-red-600 dark:text-red-400">在继续之前，请务必阅读以下内容：</p>
-                <div class="space-y-3 leading-relaxed">
-                    <p>CodeBuddy2API 应该用于在其他 coding agent（如 Codex、Claude Code、Cursor 等）中接入 CodeBuddy 提供的模型能力，辅助编程、代码理解、生成与调试。</p>
-                    <p>它 <strong>不是通用 LLM API</strong>，也 <strong>不应该被视为通用 LLM API</strong>。禁止在通用任务中使用 CodeBuddy2API，包括但不限于：</p>
-                    <ul class="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
-                        <li>通用聊天、问答、内容生成</li>
-                        <li>自动化客服、批量消息处理</li>
-                        <li>数据标注、爬虫、模型中转或对外公开服务</li>
-                        <li>任何非编程辅助的自动化任务</li>
-                    </ul>
-                    <p>CodeBuddy 官方会对异常使用行为进行检测，<strong class="text-red-600 dark:text-red-400">一旦检测到违规使用，可能导致你的账号被封禁</strong>。</p>
-                    <p><strong>只有在你明确知道自己在做什么，并且清楚会带来什么后果的情况下，才应该启动这个项目。</strong> 如果你不清楚上述限制意味着什么，说明你目前不应该使用这个项目。</p>
+
+            <!-- 正文 -->
+            <div class="px-7 py-6 max-h-[55vh] overflow-y-auto">
+                <div class="space-y-4 text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                    <div class="flex gap-3">
+                        <i class="fas fa-circle-info text-primary-500 mt-0.5 flex-shrink-0"></i>
+                        <p>CodeBuddy2API 用于在其他 coding agent（如 Codex、Claude Code、Cursor 等）中接入 CodeBuddy 提供的模型能力，辅助编程、代码理解与代码生成。</p>
+                    </div>
+
+                    <div class="rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 p-4">
+                        <div class="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-semibold text-sm mb-2">
+                            <i class="fas fa-ban"></i>禁止的使用场景
+                        </div>
+                        <p class="text-amber-900/80 dark:text-amber-200/90 mb-2">它 <strong>不是通用 LLM API</strong>，禁止用于任何通用任务，包括但不限于：</p>
+                        <ul class="space-y-1.5 text-amber-900/80 dark:text-amber-200/90">
+                            <li class="flex gap-2"><i class="fas fa-xmark text-amber-500 mt-0.5 text-xs"></i><span>通用聊天、问答、内容生成或批量消息处理</span></li>
+                            <li class="flex gap-2"><i class="fas fa-xmark text-amber-500 mt-0.5 text-xs"></i><span>自动化客服、数据标注、爬虫、模型中转</span></li>
+                            <li class="flex gap-2"><i class="fas fa-xmark text-amber-500 mt-0.5 text-xs"></i><span>对外公开服务或任何非编程辅助的自动化任务</span></li>
+                        </ul>
+                    </div>
+
+                    <div class="flex gap-3">
+                        <i class="fas fa-shield-halved text-red-500 mt-0.5 flex-shrink-0"></i>
+                        <p>CodeBuddy 官方会对异常使用行为进行检测，<strong class="text-red-600 dark:text-red-400">一旦检测到违规使用，可能导致你的账号被封禁</strong>。</p>
+                    </div>
+
+                    <div class="flex gap-3 rounded-xl bg-slate-100 dark:bg-slate-900/50 p-4 border border-slate-200 dark:border-slate-700">
+                        <i class="fas fa-hand-pointer text-slate-500 dark:text-slate-400 mt-0.5 flex-shrink-0"></i>
+                        <p class="text-slate-700 dark:text-slate-200"><strong>只有在你明确知道自己在做什么，并且清楚会带来什么后果的情况下，才应该启动这个项目。</strong> 如果你不清楚上述限制意味着什么，说明你目前不应该使用这个项目。</p>
+                    </div>
                 </div>
             </div>
-            <div class="p-5 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
-                <label class="flex items-start gap-2 text-sm mb-4 cursor-pointer">
-                    <input type="checkbox" id="riskAckCheckbox" onchange="onRiskCheckboxChange()" class="mt-0.5 rounded">
-                    <span>我已认真阅读并理解上述警告内容</span>
+
+            <!-- 底部操作区 -->
+            <div class="px-7 py-5 bg-slate-50 dark:bg-slate-900/40 border-t border-slate-200 dark:border-slate-700">
+                <label class="flex items-center gap-3 text-sm mb-4 cursor-pointer select-none group">
+                    <input type="checkbox" id="riskAckCheckbox" onchange="onRiskCheckboxChange()"
+                        class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-red-600 focus:ring-red-500 focus:ring-offset-0 dark:bg-slate-700 cursor-pointer">
+                    <span class="text-slate-700 dark:text-slate-200 group-hover:text-slate-900 dark:group-hover:text-white transition">我已认真阅读并完全理解上述警告内容</span>
                 </label>
-                <div class="flex flex-col sm:flex-row gap-2">
+                <div class="flex flex-col-reverse sm:flex-row gap-2.5">
+                    <button onclick="logout()"
+                        class="px-5 py-2.5 rounded-xl bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 text-sm font-medium border border-slate-200 dark:border-slate-600 transition">
+                        <i class="fas fa-right-from-bracket mr-1.5"></i>退出登录
+                    </button>
                     <button id="riskAckBtn" disabled
                         onclick="acceptRisk()"
-                        class="flex-1 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium text-sm transition disabled:opacity-40 disabled:cursor-not-allowed">
-                        <span id="riskAckBtnText">我已知晓风险并自愿承担后果</span>
-                    </button>
-                    <button onclick="logout()"
-                        class="px-4 py-2.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-sm transition">
-                        退出登录
+                        class="flex-1 px-5 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-semibold text-sm shadow-lg shadow-red-600/20 transition disabled:from-slate-300 disabled:to-slate-300 dark:disabled:from-slate-600 dark:disabled:to-slate-600 disabled:shadow-none disabled:cursor-not-allowed">
+                        <i class="fas fa-check mr-1.5"></i><span id="riskAckBtnText">我已知晓风险并自愿承担后果</span>
                     </button>
                 </div>
             </div>
