@@ -685,18 +685,15 @@ print(response.choices[0].message.content)</pre>
             document.getElementById('loginPassword').value = '';
         }
 
-        // ==================== 风险确认 ====================
+        // ==================== 风险确认（状态存浏览器 localStorage） ====================
         let riskCountdownTimer = null;
+        const RISK_ACK_KEY = 'riskAcknowledged';
 
-        async function checkRiskAcknowledgement() {
-            try {
-                const response = await fetch('/api/risk-acknowledged', { headers: getAuthHeaders() });
-                if (!response.ok) return;
-                const data = await response.json();
-                if (!data.acknowledged) {
-                    showRiskModal();
-                }
-            } catch (error) { /* 静默：读取失败不阻断使用 */ }
+        function checkRiskAcknowledgement() {
+            // 纯前端记录：每个浏览器/设备首次访问都会弹窗，确认后本地标记，不再污染服务端配置
+            if (localStorage.getItem(RISK_ACK_KEY) !== '1') {
+                showRiskModal();
+            }
         }
 
         function showRiskModal() {
@@ -743,25 +740,11 @@ print(response.choices[0].message.content)</pre>
             }, 1000);
         }
 
-        async function acceptRisk() {
-            const btn = document.getElementById('riskAckBtn');
-            btn.disabled = true;
-            try {
-                const response = await fetch('/api/risk-acknowledged', {
-                    method: 'POST', headers: getAuthHeaders(),
-                    body: JSON.stringify({ acknowledged: true })
-                });
-                if (response.ok) {
-                    hideRiskModal();
-                    showNotification('已确认使用风险', 'success', 2000);
-                } else {
-                    showNotification('确认失败，请重试', 'error');
-                    btn.disabled = false;
-                }
-            } catch (error) {
-                showNotification('网络错误: ' + error.message, 'error');
-                btn.disabled = false;
-            }
+        function acceptRisk() {
+            // 写入本地标记，关闭弹窗。无需后端参与
+            localStorage.setItem(RISK_ACK_KEY, '1');
+            hideRiskModal();
+            showNotification('已确认使用风险', 'success', 2000);
         }
 
         // ==================== 仪表板 ====================
