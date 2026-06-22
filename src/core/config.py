@@ -264,6 +264,25 @@ def _set(section: str, key: str, value: Any) -> None:
     _config_cache.setdefault(section, {})[key] = value
 
 
+# --- Risk acknowledgement (persisted in its own top-level section) ---
+_RISK_ACK_KEY = ("service", "risk_acknowledged")
+
+
+def get_risk_acknowledged() -> bool:
+    """Return whether the administrator has acknowledged the usage risk warning."""
+    section, key = _RISK_ACK_KEY
+    value = _config_cache.get(section, {}).get(key, False)
+    if isinstance(value, str):
+        return value.lower() in ("true", "1", "t", "y", "yes", "on")
+    return bool(value)
+
+
+def set_risk_acknowledged(value: bool) -> None:
+    """Persist the administrator's risk acknowledgement to config.yaml."""
+    section, key = _RISK_ACK_KEY
+    _config_cache.setdefault(section, {})[key] = bool(value)
+    save_config_to_yaml()
+
 # --- Flat <-> nested conversion (for the UI Settings API) ---
 
 def _flat_to_nested(flat: Dict[str, Any]) -> Dict[str, Any]:

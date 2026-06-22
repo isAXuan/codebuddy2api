@@ -384,6 +384,50 @@ print(response.choices[0].message.content)</pre>
     <!-- 通知 -->
     <div id="notification" class="fixed top-5 left-1/2 -translate-x-1/2 z-[200] hidden"></div>
 
+    <!-- ==================== 风险确认弹窗 ==================== -->
+    <div id="riskModal" class="hidden fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="w-full max-w-lg bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-red-200 dark:border-red-900 overflow-hidden">
+            <div class="bg-gradient-to-r from-red-600 to-red-700 text-white p-5">
+                <div class="flex items-center gap-3">
+                    <i class="fas fa-exclamation-triangle text-2xl"></i>
+                    <h2 class="text-lg font-bold">使用风险警告</h2>
+                </div>
+            </div>
+            <div class="p-6 space-y-4 text-sm text-slate-700 dark:text-slate-200 max-h-[60vh] overflow-y-auto">
+                <p class="font-semibold text-red-600 dark:text-red-400">在继续之前，请务必阅读以下内容：</p>
+                <div class="space-y-3 leading-relaxed">
+                    <p>CodeBuddy2API 应该用于在其他 coding agent（如 Codex、Claude Code、Cursor 等）中接入 CodeBuddy 提供的模型能力，辅助编程、代码理解、生成与调试。</p>
+                    <p>它 <strong>不是通用 LLM API</strong>，也 <strong>不应该被视为通用 LLM API</strong>。禁止在通用任务中使用 CodeBuddy2API，包括但不限于：</p>
+                    <ul class="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+                        <li>通用聊天、问答、内容生成</li>
+                        <li>自动化客服、批量消息处理</li>
+                        <li>数据标注、爬虫、模型中转或对外公开服务</li>
+                        <li>任何非编程辅助的自动化任务</li>
+                    </ul>
+                    <p>CodeBuddy 官方会对异常使用行为进行检测，<strong class="text-red-600 dark:text-red-400">一旦检测到违规使用，可能导致你的账号被封禁</strong>。</p>
+                    <p><strong>只有在你明确知道自己在做什么，并且清楚会带来什么后果的情况下，才应该启动这个项目。</strong> 如果你不清楚上述限制意味着什么，说明你目前不应该使用这个项目。</p>
+                </div>
+            </div>
+            <div class="p-5 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
+                <label class="flex items-start gap-2 text-sm mb-4 cursor-pointer">
+                    <input type="checkbox" id="riskAckCheckbox" onchange="onRiskCheckboxChange()" class="mt-0.5 rounded">
+                    <span>我已认真阅读并理解上述警告内容</span>
+                </label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <button id="riskAckBtn" disabled
+                        onclick="acceptRisk()"
+                        class="flex-1 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium text-sm transition disabled:opacity-40 disabled:cursor-not-allowed">
+                        <span id="riskAckBtnText">我已知晓风险并自愿承担后果</span>
+                    </button>
+                    <button onclick="logout()"
+                        class="px-4 py-2.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-sm transition">
+                        退出登录
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         // ==================== 全局状态 ====================
         let currentTheme = 'light';
@@ -408,6 +452,7 @@ print(response.choices[0].message.content)</pre>
                 isAuthenticated = true;
                 showDashboardPage();
                 loadDashboard();
+                checkRiskAcknowledgement();
             } else {
                 showLoginPage();
             }
@@ -583,6 +628,7 @@ print(response.choices[0].message.content)</pre>
                     sessionStorage.setItem('servicePassword', password);
                     showDashboardPage();
                     loadDashboard();
+                    checkRiskAcknowledgement();
                 } else if (response.status === 403) {
                     showLoginError('密码错误，请重试');
                 } else {
@@ -608,6 +654,85 @@ print(response.choices[0].message.content)</pre>
             sessionStorage.removeItem('servicePassword');
             showLoginPage();
             document.getElementById('loginPassword').value = '';
+        }
+
+        // ==================== 风险确认 ====================
+        let riskCountdownTimer = null;
+
+        async function checkRiskAcknowledgement() {
+            try {
+                const response = await fetch('/api/risk-acknowledged', { headers: getAuthHeaders() });
+                if (!response.ok) return;
+                const data = await response.json();
+                if (!data.acknowledged) {
+                    showRiskModal();
+                }
+            } catch (error) { /* 静默：读取失败不阻断使用 */ }
+        }
+
+        function showRiskModal() {
+            const modal = document.getElementById('riskModal');
+            const checkbox = document.getElementById('riskAckCheckbox');
+            const btn = document.getElementById('riskAckBtn');
+            const btnText = document.getElementById('riskAckBtnText');
+            checkbox.checked = false;
+            btn.disabled = true;
+            btnText.textContent = '我已知晓风险并自愿承担后果';
+            modal.classList.remove('hidden');
+        }
+
+        function hideRiskModal() {
+            document.getElementById('riskModal').classList.add('hidden');
+            if (riskCountdownTimer) { clearInterval(riskCountdownTimer); riskCountdownTimer = null; }
+        }
+
+        function onRiskCheckboxChange() {
+            const checkbox = document.getElementById('riskAckCheckbox');
+            const btn = document.getElementById('riskAckBtn');
+            const btnText = document.getElementById('riskAckBtnText');
+            if (!checkbox.checked) {
+                btn.disabled = true;
+                btnText.textContent = '我已知晓风险并自愿承担后果';
+                if (riskCountdownTimer) { clearInterval(riskCountdownTimer); riskCountdownTimer = null; }
+                return;
+            }
+            // 勾选后启用 3 秒倒计时，确保用户有时间读完警告
+            btn.disabled = true;
+            let remaining = 3;
+            btnText.textContent = `我已知晓风险并自愿承担后果 (${remaining}s)`;
+            if (riskCountdownTimer) clearInterval(riskCountdownTimer);
+            riskCountdownTimer = setInterval(() => {
+                remaining -= 1;
+                if (remaining <= 0) {
+                    clearInterval(riskCountdownTimer);
+                    riskCountdownTimer = null;
+                    btn.disabled = false;
+                    btnText.textContent = '我已知晓风险并自愿承担后果';
+                } else {
+                    btnText.textContent = `我已知晓风险并自愿承担后果 (${remaining}s)`;
+                }
+            }, 1000);
+        }
+
+        async function acceptRisk() {
+            const btn = document.getElementById('riskAckBtn');
+            btn.disabled = true;
+            try {
+                const response = await fetch('/api/risk-acknowledged', {
+                    method: 'POST', headers: getAuthHeaders(),
+                    body: JSON.stringify({ acknowledged: true })
+                });
+                if (response.ok) {
+                    hideRiskModal();
+                    showNotification('已确认使用风险', 'success', 2000);
+                } else {
+                    showNotification('确认失败，请重试', 'error');
+                    btn.disabled = false;
+                }
+            } catch (error) {
+                showNotification('网络错误: ' + error.message, 'error');
+                btn.disabled = false;
+            }
         }
 
         // ==================== 仪表板 ====================

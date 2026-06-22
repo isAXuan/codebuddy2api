@@ -7,7 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.api.deps import authenticate, get_usage_stats
-from src.core.config import _LOG_HANDLER_KEYS, get_active_config, get_log_level, update_settings
+from src.core.config import (
+    _LOG_HANDLER_KEYS,
+    get_active_config,
+    get_log_level,
+    get_risk_acknowledged,
+    set_risk_acknowledged,
+    update_settings,
+)
 from src.core.http_client import rebuild_http_client
 from src.core.logging import apply_log_level, logger
 
@@ -36,6 +43,15 @@ _HTTP_CLIENT_REBUILD_KEYS = {"CODEBUDDY_SSL_VERIFY", "CODEBUDDY_REQUEST_TIMEOUT"
 
 class Settings(BaseModel):
     settings: Dict[str, Any]
+
+
+class RiskAckRequest(BaseModel):
+    acknowledged: bool = True
+
+
+class RiskAckResponse(BaseModel):
+    acknowledged: bool
+
 
 @router.get("/settings", summary="Get all current active settings and labels")
 async def get_settings(_token: str = Depends(authenticate)):
@@ -78,3 +94,24 @@ async def get_usage_stats_endpoint(
     except Exception as e:
         logger.error(f"Error retrieving usage stats: {e}")
         raise HTTPException(status_code=500, detail="Could not retrieve usage statistics.")
+
+
+@router.get("/risk-acknowledged", summary="Check whether the risk warning has been acknowledged")
+async def get_risk_acknowledged_endpoint(_token: str = Depends(authenticate)):
+    """Returns the current risk acknowledgement status persisted in config.yaml."""
+    try:
+        return RiskAckResponse(acknowledged=get_risk_acknowledged())
+    except Exception as e:
+        logger.error(f"Error retrieving risk acknowledgement status: {e}")
+        raise HTTPException(status_code=500, detail="Could not retrieve risk acknowledgement status.")
+
+
+@router.post("/risk-acknowledged", summary="Acknowledge the risk warning")
+async def acknowledge_risk_endpoint(request: RiskAckRequest, _token: str = Depends(authenticate)):
+    """Persists the administrator's acknowledgement of the usage risk warning."""
+    try:
+        set_risk_acknowledged(request.acknowledged)
+        return RiskAckResponse(acknowledged=get_risk_acknowledged())
+    except Exception as e:
+        logger.error(f"Error saving risk acknowledgement: {e}")
+        raise HTTPException(status_code=500, detail="Failed to save risk acknowledgement.")
