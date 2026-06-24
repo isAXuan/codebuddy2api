@@ -14,10 +14,9 @@
 #     -v $DATA/logs:/app/logs \
 #     codebuddy2api:<git-hash-prefix>
 
-ARG REGISTRY=docker.xuanyuan.run
 ARG UV_PYTHON_DOWNLOADS=0
-ARG PYTHON_IMAGE=${REGISTRY}/python:3.11-slim
-ARG UV_IMAGE=${REGISTRY}/astral/uv:0.8.15
+ARG PYTHON_IMAGE=docker.1ms.run/library/python:3.11-slim
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.8.15
 
 # ---------- builder: 安装依赖到 /app/.venv ----------
 FROM ${UV_IMAGE} AS uv
